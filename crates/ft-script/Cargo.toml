@@ -1,0 +1,14 @@
+[package]
+name = "ft-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Rhai command DSL, capability sandbox and recording support"
+
+[dependencies]
+ft-domain = { workspace = true }
+ft-api = { workspace = true }
+ft-analysis = { workspace = true }
+thiserror = { workspace = true }
+rhai = { workspace = true }

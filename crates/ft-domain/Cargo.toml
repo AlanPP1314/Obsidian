@@ -1,0 +1,14 @@
+[package]
+name = "ft-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "FT analysis domain types: identifiers, schema, columns, selection, diagnostics"
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+serde = ["dep:serde"]

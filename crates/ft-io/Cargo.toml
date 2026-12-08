@@ -1,0 +1,14 @@
+[package]
+name = "ft-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Encoding, CSV, local discovery and archive input for FT reports"
+
+[dependencies]
+ft-domain = { workspace = true }
+encoding_rs = { workspace = true }
+zip = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }

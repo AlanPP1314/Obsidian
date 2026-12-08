@@ -1,0 +1,12 @@
+[package]
+name = "ft-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Stable command/query/event contracts shared by the UI, CLI and scripts"
+
+[dependencies]
+ft-domain = { workspace = true, features = ["serde"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

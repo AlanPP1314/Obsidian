@@ -1,0 +1,12 @@
+[package]
+name = "ft-wafer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Wafer map data model, parsers and merge rules"
+
+[dependencies]
+ft-domain = { workspace = true }
+ft-io = { workspace = true }
+thiserror = { workspace = true }

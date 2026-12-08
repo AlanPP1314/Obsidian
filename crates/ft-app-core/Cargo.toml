@@ -1,0 +1,18 @@
+[package]
+name = "ft-app-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "UI-independent application state, commands, jobs and selections"
+
+[dependencies]
+ft-domain = { workspace = true }
+ft-api = { workspace = true }
+ft-analysis = { workspace = true }
+ft-config = { workspace = true }
+ft-viz = { workspace = true }
+ft-wafer = { workspace = true }
+ft-script = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }

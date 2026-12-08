@@ -1,0 +1,13 @@
+[package]
+name = "ft-viz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Renderer-independent chart specification and selection model"
+
+[dependencies]
+ft-domain = { workspace = true, features = ["serde"] }
+ft-api = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }

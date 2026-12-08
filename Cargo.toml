@@ -1,0 +1,59 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ft-domain",
+    "crates/ft-api",
+    "crates/ft-config",
+    "crates/ft-io",
+    "crates/ft-stats",
+    "crates/ft-store",
+    "crates/ft-wafer",
+    "crates/ft-analysis",
+    "crates/ft-viz",
+    "crates/ft-script",
+    "crates/ft-app-core",
+    "crates/ft-app-egui",
+    "crates/ft-export",
+    "crates/ft-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+ft-domain = { path = "crates/ft-domain" }
+ft-api = { path = "crates/ft-api" }
+ft-config = { path = "crates/ft-config" }
+ft-io = { path = "crates/ft-io" }
+ft-stats = { path = "crates/ft-stats" }
+ft-store = { path = "crates/ft-store" }
+ft-wafer = { path = "crates/ft-wafer" }
+ft-analysis = { path = "crates/ft-analysis" }
+ft-viz = { path = "crates/ft-viz" }
+ft-script = { path = "crates/ft-script" }
+ft-app-core = { path = "crates/ft-app-core" }
+ft-app-egui = { path = "crates/ft-app-egui" }
+ft-export = { path = "crates/ft-export" }
+ft-cli = { path = "crates/ft-cli" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["serde"] }
+encoding_rs = "0.8"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+log = "0.4"
+rhai = { version = "1.27", default-features = false, features = ["std"] }
+eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.32.3"
+egui_extras = { version = "0.32.3", default-features = false }
+egui_plot = "0.33.0"
+rust_xlsxwriter = "0.86"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
