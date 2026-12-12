@@ -1,0 +1,29 @@
+[package]
+name = "ft-app-qt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Qt 6 / QML desktop UI for FT analysis"
+
+[[bin]]
+name = "ft-app-qt"
+path = "src/main.rs"
+
+[dependencies]
+ft-domain = { workspace = true }
+ft-api = { workspace = true }
+ft-config = { workspace = true }
+ft-viz = { workspace = true }
+ft-app-core = { workspace = true }
+ft-wafer = { workspace = true }
+ft-io = { workspace = true }
+ft-stats = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+cxx = "1.0"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
+
+[build-dependencies]
+cxx-qt-build = "0.10"
