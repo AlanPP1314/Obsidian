@@ -6,8 +6,9 @@ use egui::{Color32, RichText, Stroke, TextStyle, Ui};
 use egui_plot::{Corner, Legend, Plot};
 use ft_api::TestItemSeriesDto;
 
-use crate::theme::AXIS_TEXT;
-use crate::ui_kit::{chip, empty_state, ghost_button};
+use crate::app::UiState;
+use crate::theme::{AXIS_TEXT, TEXT_MUTED};
+use crate::ui_kit::{chip, empty_state, empty_state_with_action, ghost_button};
 
 pub const SITE_COLORS: [Color32; 10] = [
     Color32::from_rgb(31, 119, 180),
@@ -24,6 +25,10 @@ pub const SITE_COLORS: [Color32; 10] = [
 
 pub fn empty_hint(ui: &mut Ui, title: &str, hint: &str) {
     empty_state(ui, title, hint);
+}
+
+pub fn empty_hint_action(ui: &mut Ui, title: &str, hint: &str, action: &str) -> bool {
+    empty_state_with_action(ui, title, hint, Some(action))
 }
 
 pub fn fmt_opt(value: Option<f64>) -> String {
@@ -122,5 +127,28 @@ pub fn chart_header(
                 *clear = true;
             }
         }
+    });
+}
+
+/// Compact per-chart toolbar: clearing local marking plus discoverable hints.
+pub fn chart_toolbar(ui: &mut Ui, ui_state: &mut UiState) {
+    ui.horizontal(|ui| {
+        let clear = ghost_button(ui, "清除标记");
+        if clear.clicked() {
+            ui_state.marked_rows.clear();
+            ui_state.marked_bins.clear();
+        }
+        ui.separator();
+        let hint = ghost_button(ui, "交互提示");
+        hint.on_hover_text("单击选点；点击图例色块按结果或 BIN 标记。框选与套索将在下一阶段开放。");
+        ui.label(RichText::new("·").color(TEXT_MUTED));
+        ui.label(
+            RichText::new(format!(
+                "标记 {} 项",
+                ui_state.marked_rows.len() + ui_state.marked_bins.len()
+            ))
+            .small()
+            .color(TEXT_MUTED),
+        );
     });
 }

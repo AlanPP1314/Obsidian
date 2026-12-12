@@ -4,10 +4,15 @@ use egui::Ui;
 use egui_plot::{Bar, BarChart, Corner, Line, VLine};
 use ft_app_core::AppState;
 
-use crate::theme::{CURVE_COLOR, LIMIT_COLOR, MEAN_COLOR, PASS_COLOR, TEXT, TEXT_SECONDARY};
-use crate::views::common::{chip_row, empty_hint, fmt_num, fmt_opt, plot, plot_scope};
+use crate::app::UiState;
+use crate::theme::{
+    CURVE_COLOR, LIMIT_COLOR, MEAN_COLOR, PASS_COLOR, SPACE_XS, TEXT, TEXT_SECONDARY,
+};
+use crate::views::common::{
+    chart_toolbar, chip_row, empty_hint, fmt_num, fmt_opt, plot, plot_scope,
+};
 
-pub fn normal_chart(ui: &mut Ui, state: &AppState) {
+pub fn normal_chart(ui: &mut Ui, state: &AppState, ui_state: &mut UiState) {
     let Some(dist) = state.distribution.as_ref() else {
         empty_hint(ui, "暂无数据", "请先选择测试项");
         return;
@@ -76,11 +81,12 @@ pub fn normal_chart(ui: &mut Ui, state: &AppState) {
         chips.push((format!("Cpk {}", fmt_opt(cap.cpk)), TEXT_SECONDARY));
     }
     chip_row(ui, &chips);
-    ui.add_space(4.0);
+    chart_toolbar(ui, ui_state);
+    ui.add_space(SPACE_XS);
 
     let lower = dist.lower_limit;
     let upper = dist.upper_limit;
-    plot_scope(ui, |ui| {
+    let chart = plot_scope(ui, |ui| {
         plot("ft_normal_plot", Corner::RightTop)
             .height(ui.available_height() - 4.0)
             .show(ui, |plot_ui| {
@@ -97,6 +103,23 @@ pub fn normal_chart(ui: &mut Ui, state: &AppState) {
                 if mean.is_finite() {
                     plot_ui.vline(VLine::new("均值", mean).color(MEAN_COLOR));
                 }
-            });
+                plot_ui.pointer_coordinate().and_then(|p| {
+                    let index = ((p.x - min) / bin_width).floor() as isize;
+                    if index >= 0 && (index as usize) < counts.len() {
+                        Some((index as usize, counts[index as usize]))
+                    } else {
+                        None
+                    }
+                })
+            })
     });
+    if let Some((index, count)) = chart.inner {
+        let _ = chart.response.clone().on_hover_text(format!(
+            "区间 {} · [{:.4}, {:.4}] · 密度 {:.4}",
+            index + 1,
+            edges[index],
+            edges[index + 1],
+            count
+        ));
+    }
 }

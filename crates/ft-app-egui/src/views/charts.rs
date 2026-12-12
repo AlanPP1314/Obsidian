@@ -5,15 +5,18 @@ use egui_plot::{Corner, HLine, Line, Points};
 use ft_app_core::AppState;
 use ft_io::value::is_pass_token;
 
+use crate::app::UiState;
 use crate::theme::{
-    FAIL_COLOR, LIMIT_COLOR, MEAN_COLOR, PASS_COLOR, TEXT, TEXT_MUTED, TEXT_SECONDARY,
+    ACCENT, FAIL_COLOR, LIMIT_COLOR, MEAN_COLOR, PASS_COLOR, SPACE_XS, TEXT, TEXT_MUTED,
+    TEXT_SECONDARY,
 };
+use crate::ui_kit::ghost_button;
 use crate::views::common::{
-    chart_header, chip_row, empty_hint, fmt_opt, nearest_sample, plot, plot_scope, point_text,
-    SITE_COLORS,
+    chart_header, chart_toolbar, chip_row, empty_hint, empty_hint_action, fmt_opt, nearest_sample,
+    plot, plot_scope, point_text, SITE_COLORS,
 };
 
-pub fn main_chart(ui: &mut Ui, state: &mut AppState) {
+pub fn main_chart(ui: &mut Ui, state: &mut AppState, ui_state: &mut UiState) {
     let AppState {
         series,
         hover_row,
@@ -24,7 +27,11 @@ pub fn main_chart(ui: &mut Ui, state: &mut AppState) {
         ..
     } = state;
     let Some(series) = series.as_ref() else {
-        empty_hint(ui, "暂无数据", "请先打开 FT 报告并选择测试项");
+        if empty_hint_action(ui, "暂无数据", "请先打开 FT 报告并选择测试项", "打开数据源")
+        {
+            ui_state.rail_page = crate::app::RailPage::Sources;
+            ui_state.panel_state[0][0] = true;
+        }
         return;
     };
     let n = series.values.len().min(series.x.len());
@@ -71,7 +78,40 @@ pub fn main_chart(ui: &mut Ui, state: &mut AppState) {
     if clear {
         *selected_row = None;
     }
-    ui.add_space(4.0);
+    chart_toolbar(ui, ui_state);
+    ui.horizontal_wrapped(|ui| {
+        if ghost_button(ui, "标记 Pass").clicked() {
+            ui_state.marked_bins.clear();
+            ui_state.marked_rows.clear();
+            for (index, result) in series.results.iter().enumerate().take(n) {
+                if is_pass_token(result) {
+                    ui_state.marked_rows.insert(index);
+                }
+            }
+        }
+        if ghost_button(ui, "标记 Fail").clicked() {
+            ui_state.marked_bins.clear();
+            ui_state.marked_rows.clear();
+            for (index, result) in series.results.iter().enumerate().take(n) {
+                if !is_pass_token(result) {
+                    ui_state.marked_rows.insert(index);
+                }
+            }
+        }
+    });
+    ui.add_space(SPACE_XS);
+
+    let mut marked_points = Vec::new();
+    for index in &ui_state.marked_rows {
+        if let (Some(Some(value)), Some(x)) = (
+            series.values.get(*index).copied(),
+            series.x.get(*index).copied(),
+        ) {
+            if value.is_finite() {
+                marked_points.push([x, value]);
+            }
+        }
+    }
 
     let radius = *point_size;
     let limits = *show_limits;
@@ -89,6 +129,13 @@ pub fn main_chart(ui: &mut Ui, state: &mut AppState) {
                 }
                 if !pass.is_empty() {
                     plot_ui.points(Points::new("Pass", pass).radius(radius).color(PASS_COLOR));
+                }
+                if !marked_points.is_empty() {
+                    plot_ui.points(
+                        Points::new("标记", marked_points)
+                            .radius(radius + 2.0)
+                            .color(ACCENT),
+                    );
                 }
                 if limits {
                     if let Some(lo) = lower {
@@ -126,7 +173,7 @@ pub fn main_chart(ui: &mut Ui, state: &mut AppState) {
     }
 }
 
-pub fn site_chart(ui: &mut Ui, state: &AppState) {
+pub fn site_chart(ui: &mut Ui, state: &AppState, ui_state: &mut UiState) {
     let Some(site) = state.site_series.as_ref() else {
         empty_hint(ui, "暂无数据", "请先选择测试项");
         return;
@@ -139,7 +186,8 @@ pub fn site_chart(ui: &mut Ui, state: &AppState) {
         ui,
         &[(format!("{} 个 Site", site.sites.len()), TEXT_SECONDARY)],
     );
-    ui.add_space(4.0);
+    chart_toolbar(ui, ui_state);
+    ui.add_space(SPACE_XS);
     let lower = site.lower_limit;
     let upper = site.upper_limit;
     let chart = plot_scope(ui, |ui| {
@@ -182,7 +230,7 @@ pub fn site_chart(ui: &mut Ui, state: &AppState) {
         .on_hover_text("每个点为一颗 Die 的测量值；横轴为 Site 编号");
 }
 
-pub fn yield_chart(ui: &mut Ui, state: &AppState) {
+pub fn yield_chart(ui: &mut Ui, state: &AppState, ui_state: &mut UiState) {
     if state.yield_trend.is_empty() {
         empty_hint(ui, "暂无数据", "没有 yield 趋势数据");
         return;
@@ -194,14 +242,15 @@ pub fn yield_chart(ui: &mut Ui, state: &AppState) {
             TEXT_SECONDARY,
         )],
     );
-    ui.add_space(4.0);
+    chart_toolbar(ui, ui_state);
+    ui.add_space(SPACE_XS);
     let points: Vec<[f64; 2]> = state
         .yield_trend
         .iter()
         .enumerate()
         .map(|(i, v)| [i as f64, *v])
         .collect();
-    plot_scope(ui, |ui| {
+    let chart = plot_scope(ui, |ui| {
         plot("ft_yield_plot", Corner::RightTop)
             .height(ui.available_height() - 4.0)
             .y_axis_label("Yield %")
@@ -212,6 +261,17 @@ pub fn yield_chart(ui: &mut Ui, state: &AppState) {
                         .width(2.0),
                 );
                 plot_ui.points(Points::new("数据点", points).radius(4.0).color(PASS_COLOR));
-            });
+                plot_ui.pointer_coordinate().and_then(|p| {
+                    let index = p.x.round() as isize;
+                    (index >= 0 && (index as usize) < state.yield_trend.len())
+                        .then_some(index as usize)
+                })
+            })
     });
+    if let Some(index) = chart.inner {
+        let _ = chart.response.clone().on_hover_text(format!(
+            "分组 {index} · Yield {:.2}%",
+            state.yield_trend[index]
+        ));
+    }
 }

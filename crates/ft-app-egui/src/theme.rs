@@ -13,22 +13,36 @@ use egui::{
     Visuals,
 };
 
+// Base / canvas tokens
 pub const BG: Color32 = Color32::from_rgb(243, 245, 247);
 pub const SURFACE: Color32 = Color32::from_rgb(255, 255, 255);
 pub const SURFACE_ALT: Color32 = Color32::from_rgb(250, 251, 252);
 pub const HEADER_BG: Color32 = Color32::from_rgb(238, 242, 246);
 pub const BORDER: Color32 = Color32::from_rgb(216, 222, 229);
 pub const BORDER_STRONG: Color32 = Color32::from_rgb(194, 202, 211);
+// Text and tab tokens
 pub const TEXT: Color32 = Color32::from_rgb(31, 35, 40);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(89, 99, 111);
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(138, 148, 159);
+// Primary / semantic tokens
 pub const ACCENT: Color32 = Color32::from_rgb(47, 111, 179);
 pub const ACCENT_SOFT: Color32 = Color32::from_rgb(227, 237, 249);
 pub const SUCCESS: Color32 = Color32::from_rgb(27, 138, 90);
 pub const DANGER: Color32 = Color32::from_rgb(192, 57, 43);
 pub const WARNING: Color32 = Color32::from_rgb(183, 121, 31);
+// Scale / title / annotation tokens
 pub const GRID: Color32 = Color32::from_rgb(216, 222, 229);
 pub const AXIS_TEXT: Color32 = Color32::from_rgb(95, 110, 125);
+
+// Rhythm: all spacing and font sizes used by the shell come from this scale.
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_SM: f32 = 8.0;
+pub const SPACE_MD: f32 = 12.0;
+pub const SPACE_LG: f32 = 20.0;
+pub const FS_SMALL: f32 = 11.0;
+pub const FS_BODY: f32 = 13.0;
+pub const FS_KPI: f32 = 16.0;
+pub const FS_TITLE: f32 = 20.0;
 
 /// Chart colors; names are kept stable so views only need the new values.
 pub const PASS_COLOR: Color32 = SUCCESS;
@@ -43,7 +57,10 @@ const REGULAR_CANDIDATES: &[&str] = &[
     r"C:\Windows\Fonts\Deng.ttf",
     r"C:\Windows\Fonts\simsun.ttc",
 ];
-const BOLD_CANDIDATES: &[&str] = &[r"C:\Windows\Fonts\msyhbd.ttc"];
+const BOLD_CANDIDATES: &[&str] = &[
+    r"C:\Windows\Fonts\msyhbd.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+];
 const REGULAR_NAME: &str = "ft-ui-cjk";
 const BOLD_NAME: &str = "ft-ui-cjk-bold";
 const BOLD_FAMILY: &str = "ft-ui-bold";
@@ -122,7 +139,10 @@ pub fn bold_id(size: f32) -> FontId {
 }
 
 pub fn heading(text: impl Into<String>) -> RichText {
-    RichText::new(text).font(bold_id(20.0)).color(TEXT)
+    RichText::new(text)
+        .font(bold_id(FS_TITLE))
+        .color(TEXT)
+        .strong()
 }
 
 fn paint_widget(
@@ -197,15 +217,15 @@ pub fn install_style(ctx: &Context) {
     light_widgets(&mut visuals);
     style.visuals = visuals;
 
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_XS + 2.0);
+    style.spacing.button_padding = egui::vec2(SPACE_MD, SPACE_XS + 2.0);
     style.spacing.interact_size.y = 26.0;
-    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.bar_width = SPACE_SM;
     style.text_styles = [
-        (egui::TextStyle::Heading, bold_id(20.0)),
+        (egui::TextStyle::Heading, bold_id(FS_TITLE)),
         (
             egui::TextStyle::Body,
-            FontId::new(13.0, FontFamily::Proportional),
+            FontId::new(FS_BODY, FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Monospace,
@@ -213,11 +233,11 @@ pub fn install_style(ctx: &Context) {
         ),
         (
             egui::TextStyle::Button,
-            FontId::new(13.0, FontFamily::Proportional),
+            FontId::new(FS_BODY, FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Small,
-            FontId::new(11.0, FontFamily::Proportional),
+            FontId::new(FS_SMALL, FontFamily::Proportional),
         ),
     ]
     .into();
