@@ -1,3 +1,7 @@
+// QML invokables mirror chart pixel geometry, so hit testing and band
+// selection legitimately take a long argument list.
+#![allow(clippy::too_many_arguments)]
+
 mod backend;
 
 use cxx_qt_lib::{QFont, QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
