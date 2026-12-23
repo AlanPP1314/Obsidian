@@ -47,8 +47,6 @@ jobs:
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ always() }}
 
       - name: Install Qt 6.8.3 (MSVC 2022 x64)
         uses: jurplel/install-qt-action@v4
