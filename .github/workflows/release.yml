@@ -47,6 +47,8 @@ jobs:
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ always() }}
 
       - name: Install Qt 6.8.3 (MSVC 2022 x64)
         uses: jurplel/install-qt-action@v4
@@ -61,7 +63,7 @@ jobs:
           QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake.exe
           QT_VERSION_MAJOR: "6"
         run: |
-          cargo test -p ft-app-core -p ft-app-qt
+          cargo test -p ft-app-core -p ft-app-qt -- --test-threads=1 --nocapture
 
       - name: Package
         shell: pwsh
