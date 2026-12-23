@@ -37,6 +37,47 @@ mod tests {
         .join("\n")
     }
 
+    fn write_sample(name: &str, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "ft-analysis-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join(name);
+        std::fs::write(&source, body).unwrap();
+        (source, root.join("cache.ftc"))
+    }
+
+    #[test]
+    fn excludes_site_and_bin_metadata_columns_from_test_items() {
+        let body = [
+            "Auto Test Report",
+            "Device Name,DUT123",
+            "Result,UUT,VDD,IDD,Site,HardBin,SoftBin",
+            ",,0,0,,,",
+            ",,10,20,,,",
+            ",,V,uA,,,",
+            "Pass,1,1.5,10,D1,AF,9A",
+            "Fail,2,2.5,30,D2,AF,9B",
+        ]
+        .join("\n");
+        let (source, cache) = write_sample("meta-cols.csv", &body);
+        let catalog = Arc::new(DataCatalog::new());
+        let id = catalog.load_file_with_cache(&source, &cache).unwrap();
+        let dataset = catalog.get(id).unwrap();
+
+        let names: Vec<_> = dataset.test_items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["VDD", "IDD"],
+            "Site/HardBin/SoftBin 不应是测试项"
+        );
+    }
+
     #[test]
     fn parses_standard_report_and_queries() {
         let root = std::env::temp_dir().join(format!(

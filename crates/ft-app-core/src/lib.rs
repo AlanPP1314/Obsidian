@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use ft_analysis::{DataCatalog, QueryEngine};
 use ft_api::{
-    BinStatDto, Command, CommandReceipt, DistributionDto, FileSummaryDto, Filter, GroupBy, ItemId,
-    LotSummaryDto, Query, QueryResult, SiteSeriesDto, TestItemInfo, TestItemSeriesDto,
+    BinStatDto, ChartScope, Command, CommandReceipt, DistributionDto, FileSummaryDto, Filter,
+    GroupBy, ItemId, LotSummaryDto, Query, QueryResult, ScopeMode, SiteSeriesDto, TestItemInfo,
+    TestItemSeriesDto,
 };
 use ft_domain::{DatasetId, Selection, SelectionId};
 use ft_script::{ScriptEngine, ScriptLimits};
@@ -58,6 +59,8 @@ pub struct AppState {
     pub engine: Arc<QueryEngine>,
     pub datasets: Vec<DatasetId>,
     pub active_dataset: Option<DatasetId>,
+    pub dataset_scope: Vec<DatasetId>,
+    pub chart_scopes: BTreeMap<String, ChartScope>,
     pub test_items: Vec<TestItemInfo>,
     pub active_item: Option<ItemId>,
     pub filter: Filter,
@@ -99,6 +102,8 @@ impl AppState {
             engine,
             datasets: Vec::new(),
             active_dataset: None,
+            dataset_scope: Vec::new(),
+            chart_scopes: BTreeMap::new(),
             test_items: Vec::new(),
             active_item: None,
             filter: Filter::All,
@@ -121,7 +126,7 @@ impl AppState {
             show_mean: true,
             point_size: 4.0,
             iqr_filter: false,
-            status: "就绪：请打开 CSV/TXT 报告".to_string(),
+            status: "就绪：打开或拖入 CSV/TXT/ZIP/7z 报告".to_string(),
             next_command_id: 1,
         }
     }
@@ -151,6 +156,8 @@ impl AppState {
         self.datasets = loaded;
         self.active_dataset = self.datasets.first().copied();
         self.active_item = None;
+        self.dataset_scope = self.datasets.clone();
+        self.chart_scopes.clear();
         self.refresh();
         if errors.is_empty() {
             self.status = format!("已加载 {} 个文件", self.datasets.len());
@@ -166,24 +173,63 @@ impl AppState {
     }
 
     pub fn append_files(&mut self, paths: &[String]) -> Result<usize, AppError> {
+        self.append_files_with_progress(paths, |_, _, _| {})
+    }
+
+    /// Load files one by one, reporting `(completed, total, file_name)` after each
+    /// attempt so the desktop shell can keep a progress indicator responsive.
+    pub fn append_files_with_progress<F>(
+        &mut self,
+        paths: &[String],
+        mut on_progress: F,
+    ) -> Result<usize, AppError>
+    where
+        F: FnMut(usize, usize, &str),
+    {
+        self.append_files_with_progress_events(paths, |done, total, name, finished| {
+            if finished {
+                on_progress(done, total, name);
+            }
+        })
+    }
+
+    /// Like [`Self::append_files_with_progress`], but also reports when each
+    /// file starts (`finished == false`, with `done` equal to the number of
+    /// files already completed) so a UI can name the file being processed.
+    pub fn append_files_with_progress_events<F>(
+        &mut self,
+        paths: &[String],
+        mut on_event: F,
+    ) -> Result<usize, AppError>
+    where
+        F: FnMut(usize, usize, &str, bool),
+    {
+        let total = paths.len();
         let mut loaded = 0usize;
         let mut errors = Vec::new();
-        for path in paths {
+        let mut new_ids = Vec::new();
+        for (index, path) in paths.iter().enumerate() {
             let target = PathBuf::from(path);
-            if self.datasets.iter().any(|id| {
+            let name = target
+                .file_name()
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            on_event(index, total, &name, false);
+            if !self.datasets.iter().any(|id| {
                 self.catalog
                     .get(*id)
                     .is_some_and(|dataset| dataset.source_path == target)
             }) {
-                continue;
-            }
-            match self.catalog.load_file(path) {
-                Ok(id) => {
-                    self.datasets.push(id);
-                    loaded += 1;
+                match self.catalog.load_file(path) {
+                    Ok(id) => {
+                        self.datasets.push(id);
+                        new_ids.push(id);
+                        loaded += 1;
+                    }
+                    Err(err) => errors.push(format!("{path}: {err}")),
                 }
-                Err(err) => errors.push(format!("{path}: {err}")),
             }
+            on_event(index + 1, total, &name, true);
         }
         if loaded == 0 {
             let message = if errors.is_empty() {
@@ -196,6 +242,7 @@ impl AppState {
         }
         self.active_dataset = self.datasets.first().copied();
         self.active_item = None;
+        self.dataset_scope.extend(new_ids);
         self.refresh();
         self.status = if errors.is_empty() {
             format!("新增 {loaded} 个文件，共 {} 个", self.datasets.len())
@@ -210,9 +257,102 @@ impl AppState {
     }
 
     pub fn set_active_dataset(&mut self, id: DatasetId) {
+        if !self.datasets.contains(&id) {
+            return;
+        }
         self.active_dataset = Some(id);
         self.active_item = None;
         self.refresh();
+    }
+
+    /// Keep only ids that are currently loaded, in load order, without duplicates.
+    fn normalize_scope(&self, ids: &[DatasetId]) -> Vec<DatasetId> {
+        self.datasets
+            .iter()
+            .copied()
+            .filter(|id| ids.contains(id))
+            .collect()
+    }
+
+    pub fn chart_scope(&self, chart: &str) -> ChartScope {
+        self.chart_scopes.get(chart).cloned().unwrap_or_default()
+    }
+
+    /// Resolve the effective dataset list for a chart.
+    pub fn scope_for_chart(&self, chart: &str) -> Vec<DatasetId> {
+        let scope = self.chart_scope(chart);
+        match scope.mode {
+            ScopeMode::Global => self.normalize_scope(&self.dataset_scope),
+            ScopeMode::Current => self
+                .active_dataset
+                .filter(|id| self.datasets.contains(id))
+                .into_iter()
+                .collect(),
+            ScopeMode::Custom => self.normalize_scope(&scope.datasets),
+        }
+    }
+
+    pub fn set_dataset_scope(&mut self, ids: Vec<DatasetId>) {
+        self.dataset_scope = self.normalize_scope(&ids);
+        self.refresh();
+    }
+
+    pub fn toggle_dataset_scope(&mut self, id: DatasetId, checked: bool) {
+        if !self.datasets.contains(&id) {
+            return;
+        }
+        if checked {
+            if !self.dataset_scope.contains(&id) {
+                self.dataset_scope.push(id);
+                self.dataset_scope = self.normalize_scope(&self.dataset_scope);
+            }
+        } else {
+            self.dataset_scope.retain(|item| *item != id);
+        }
+        self.refresh();
+    }
+
+    pub fn set_chart_scope(&mut self, chart: &str, mode: ScopeMode, datasets: Vec<DatasetId>) {
+        let datasets = if mode == ScopeMode::Custom {
+            self.normalize_scope(&datasets)
+        } else {
+            Vec::new()
+        };
+        self.chart_scopes
+            .insert(chart.to_string(), ChartScope { mode, datasets });
+        self.refresh();
+    }
+
+    pub fn remove_dataset(&mut self, id: DatasetId) {
+        self.datasets.retain(|dataset| *dataset != id);
+        self.dataset_scope.retain(|dataset| *dataset != id);
+        for scope in self.chart_scopes.values_mut() {
+            scope.datasets.retain(|dataset| *dataset != id);
+        }
+        self.catalog.remove(id);
+        if self.active_dataset == Some(id) {
+            self.active_dataset = self.datasets.first().copied();
+            self.active_item = None;
+        }
+        self.refresh();
+        self.status = if self.datasets.is_empty() {
+            "已清空数据集".to_string()
+        } else {
+            format!("已移除数据集，剩余 {} 个", self.datasets.len())
+        };
+    }
+
+    pub fn clear_datasets(&mut self) {
+        for id in &self.datasets {
+            self.catalog.remove(*id);
+        }
+        self.datasets.clear();
+        self.active_dataset = None;
+        self.active_item = None;
+        self.dataset_scope.clear();
+        self.chart_scopes.clear();
+        self.refresh();
+        self.status = "已清空数据集".to_string();
     }
 
     pub fn set_active_item(&mut self, item: ItemId) {
@@ -231,35 +371,10 @@ impl AppState {
     }
 
     pub fn refresh(&mut self) {
-        let Some(id) = self.active_dataset else {
-            self.clear_views();
-            return;
-        };
-        let Some(dataset) = self.catalog.get(id) else {
-            self.clear_views();
-            return;
-        };
-
-        self.test_items = dataset.test_items.iter().map(|i| i.to_dto()).collect();
-        if self.active_item.is_none() {
-            self.active_item = self.test_items.first().map(|i| ItemId(i.item_number));
-        }
-        let Some(item) = self.active_item else {
-            self.clear_views();
-            return;
-        };
-
-        let series = self.engine.execute(&Query::TestItemSeries {
-            dataset: id,
-            item,
-            filter: self.filter,
-        });
-        if let Ok(QueryResult::TestItemSeries(series)) = series {
-            self.series = Some(series);
-        }
-
+        // File-level aggregates depend only on the global dataset scope; they
+        // stay available even when the active test item is missing.
         self.file_summary = self
-            .datasets
+            .dataset_scope
             .iter()
             .filter_map(|id| {
                 self.engine
@@ -275,7 +390,7 @@ impl AppState {
             .collect();
 
         self.bin_stats = self
-            .datasets
+            .dataset_scope
             .iter()
             .filter_map(|id| {
                 self.engine
@@ -289,6 +404,47 @@ impl AppState {
                     })
             })
             .collect();
+
+        self.lot_summary = self
+            .engine
+            .execute(&Query::LotSummary {
+                datasets: self.dataset_scope.clone(),
+                group_by: self.group_by,
+            })
+            .ok()
+            .and_then(|r| match r {
+                QueryResult::LotSummary(l) => Some(l),
+                _ => None,
+            });
+
+        let Some(id) = self.active_dataset else {
+            self.clear_views();
+            return;
+        };
+        let Some(dataset) = self.catalog.get(id) else {
+            self.clear_views();
+            return;
+        };
+
+        self.test_items = dataset.test_items.iter().map(|i| i.to_dto()).collect();
+        if self.active_item.is_none() {
+            self.active_item = self.test_items.first().map(|i| ItemId(i.item_number));
+        }
+        let Some(item) = self.active_item else {
+            self.clear_active_views();
+            return;
+        };
+
+        self.clear_active_views();
+
+        let series = self.engine.execute(&Query::TestItemSeries {
+            dataset: id,
+            item,
+            filter: self.filter,
+        });
+        if let Ok(QueryResult::TestItemSeries(series)) = series {
+            self.series = Some(series);
+        }
 
         self.distribution = self
             .engine
@@ -326,18 +482,6 @@ impl AppState {
             })
             .unwrap_or_default();
 
-        self.lot_summary = self
-            .engine
-            .execute(&Query::LotSummary {
-                datasets: self.datasets.clone(),
-                group_by: self.group_by,
-            })
-            .ok()
-            .and_then(|r| match r {
-                QueryResult::LotSummary(l) => Some(l),
-                _ => None,
-            });
-
         self.status = format!(
             "{} 行 / {} 测试项 / 测试项 {}",
             dataset.n_rows(),
@@ -346,15 +490,16 @@ impl AppState {
         );
     }
 
-    fn clear_views(&mut self) {
-        self.test_items.clear();
+    fn clear_active_views(&mut self) {
         self.series = None;
-        self.file_summary.clear();
-        self.bin_stats.clear();
         self.distribution = None;
         self.site_series = None;
-        self.lot_summary = None;
         self.yield_trend.clear();
+    }
+
+    fn clear_views(&mut self) {
+        self.test_items.clear();
+        self.clear_active_views();
     }
 
     pub fn open_wafer(&mut self, path: impl AsRef<std::path::Path>) -> Result<(), AppError> {
@@ -394,7 +539,33 @@ impl AppState {
                 self.datasets = datasets;
                 self.active_dataset = self.datasets.first().copied();
                 self.active_item = None;
+                self.dataset_scope = self.datasets.clone();
+                self.chart_scopes.clear();
                 self.refresh();
+                Ok(())
+            }
+            Command::RemoveDataset { dataset } => {
+                self.remove_dataset(dataset);
+                Ok(())
+            }
+            Command::ClearDatasets => {
+                self.clear_datasets();
+                Ok(())
+            }
+            Command::SetActiveDataset { dataset } => {
+                self.set_active_dataset(dataset);
+                Ok(())
+            }
+            Command::SetDatasetScope { datasets } => {
+                self.set_dataset_scope(datasets);
+                Ok(())
+            }
+            Command::SetChartScope {
+                chart,
+                mode,
+                datasets,
+            } => {
+                self.set_chart_scope(&chart, mode, datasets);
                 Ok(())
             }
             Command::SetFilter { filter } => {
@@ -481,6 +652,137 @@ mod tests {
     }
 
     #[test]
+    fn removing_active_dataset_selects_remaining_dataset() {
+        let first = sample_path("remove-first");
+        let second_dir = first.parent().unwrap().join("second");
+        std::fs::create_dir_all(&second_dir).unwrap();
+        let second = second_dir.join("sample.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+
+        let mut state = AppState::new();
+        let first_id = state
+            .append_files(&[first.to_string_lossy().into_owned()])
+            .unwrap();
+        let second_id = state
+            .append_files(&[second.to_string_lossy().into_owned()])
+            .unwrap();
+        assert_eq!(first_id, 1);
+        assert_eq!(second_id, 1);
+
+        let active = state.active_dataset.unwrap();
+        let remaining = state
+            .datasets
+            .iter()
+            .copied()
+            .find(|id| *id != active)
+            .unwrap();
+        state.dispatch(Command::RemoveDataset { dataset: active });
+
+        assert_eq!(state.datasets, vec![remaining]);
+        assert_eq!(state.active_dataset, Some(remaining));
+        assert!(state.series.is_some());
+
+        let _ = std::fs::remove_dir_all(first.parent().unwrap());
+    }
+
+    #[test]
+    fn clearing_datasets_resets_views() {
+        let path = sample_path("clear");
+        let mut state = AppState::new();
+        state
+            .append_files(&[path.to_string_lossy().into_owned()])
+            .unwrap();
+        state.dispatch(Command::ClearDatasets);
+
+        assert!(state.datasets.is_empty());
+        assert_eq!(state.active_dataset, None);
+        assert!(state.series.is_none());
+        assert!(state.file_summary.is_empty());
+        assert_eq!(state.status, "已清空数据集");
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn dispatching_set_active_dataset_changes_test_item_source() {
+        let path = sample_path("activate");
+        let mut state = AppState::new();
+        state
+            .append_files(&[path.to_string_lossy().into_owned()])
+            .unwrap();
+        let id = state.datasets[0];
+        state.dispatch(Command::SetActiveDataset { dataset: id });
+        assert_eq!(state.active_dataset, Some(id));
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn append_files_with_progress_reports_each_file() {
+        let first = sample_path("progress-first");
+        let second_dir = first.parent().unwrap().join("second");
+        std::fs::create_dir_all(&second_dir).unwrap();
+        let second = second_dir.join("second.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+
+        let mut state = AppState::new();
+        let mut progress = Vec::new();
+        let loaded = state
+            .append_files_with_progress(
+                &[
+                    first.to_string_lossy().into_owned(),
+                    second.to_string_lossy().into_owned(),
+                ],
+                |done, total, name| progress.push((done, total, name.to_string())),
+            )
+            .unwrap();
+        assert_eq!(loaded, 2);
+        assert_eq!(
+            progress,
+            vec![
+                (1, 2, "sample.csv".to_string()),
+                (2, 2, "second.csv".to_string()),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(first.parent().unwrap());
+    }
+
+    #[test]
+    fn append_files_with_progress_events_reports_start_and_finish() {
+        let first = sample_path("progress-events-first");
+        let second_dir = first.parent().unwrap().join("second");
+        std::fs::create_dir_all(&second_dir).unwrap();
+        let second = second_dir.join("second.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+
+        let mut state = AppState::new();
+        let mut events = Vec::new();
+        state
+            .append_files_with_progress_events(
+                &[
+                    first.to_string_lossy().into_owned(),
+                    second.to_string_lossy().into_owned(),
+                ],
+                |done, total, name, finished| {
+                    events.push((done, total, name.to_string(), finished));
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            events,
+            vec![
+                (0, 2, "sample.csv".to_string(), false),
+                (1, 2, "sample.csv".to_string(), true),
+                (1, 2, "second.csv".to_string(), false),
+                (2, 2, "second.csv".to_string(), true),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(first.parent().unwrap());
+    }
+
+    #[test]
     fn pass_only_filter_drops_fail_rows() {
         let path = sample_path("filter");
         let mut state = AppState::new();
@@ -492,6 +794,137 @@ mod tests {
         assert_eq!(series.values, vec![Some(1.5), Some(3.5)]);
         assert_eq!(series.statistics.total_count, 2);
 
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn scope_defaults_to_all_files_and_tracks_append_remove() {
+        let first = sample_path("scope-first");
+        let root = first.parent().unwrap();
+        let second = root.join("second.csv");
+        let third = root.join("third.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+        std::fs::write(&third, SAMPLE).unwrap();
+
+        let mut state = AppState::new();
+        state
+            .append_files(&[first.to_string_lossy().into_owned()])
+            .unwrap();
+        let a = state.datasets[0];
+        state
+            .append_files(&[second.to_string_lossy().into_owned()])
+            .unwrap();
+        let b = state.datasets[1];
+        assert_eq!(state.dataset_scope, vec![a, b]);
+
+        state.set_dataset_scope(vec![a]);
+        assert_eq!(state.dataset_scope, vec![a]);
+        state
+            .append_files(&[third.to_string_lossy().into_owned()])
+            .unwrap();
+        let c = state.datasets[2];
+        assert_eq!(
+            state.dataset_scope,
+            vec![a, c],
+            "新文件自动加入，旧排除保留"
+        );
+
+        state.remove_dataset(a);
+        assert_eq!(state.dataset_scope, vec![c]);
+        state.clear_datasets();
+        assert!(state.dataset_scope.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scope_for_chart_resolves_global_current_and_custom() {
+        let first = sample_path("scope-resolve");
+        let root = first.parent().unwrap();
+        let second = root.join("second.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+        let mut state = AppState::new();
+        state
+            .append_files(&[
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ])
+            .unwrap();
+        let (a, b) = (state.datasets[0], state.datasets[1]);
+
+        assert_eq!(state.scope_for_chart("site"), vec![a, b]);
+        state.set_chart_scope("site", ScopeMode::Current, vec![]);
+        state.set_active_dataset(b);
+        assert_eq!(state.scope_for_chart("site"), vec![b]);
+        state.set_chart_scope("site", ScopeMode::Custom, vec![b, a, b]);
+        assert_eq!(
+            state.scope_for_chart("site"),
+            vec![a, b],
+            "自定义范围按加载顺序去重"
+        );
+        assert_eq!(state.scope_for_chart("histogram"), vec![a, b]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn active_dataset_switch_does_not_change_global_scope() {
+        let first = sample_path("scope-active");
+        let root = first.parent().unwrap();
+        let second = root.join("second.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+        let mut state = AppState::new();
+        state
+            .append_files(&[
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ])
+            .unwrap();
+        let (a, b) = (state.datasets[0], state.datasets[1]);
+        state.set_dataset_scope(vec![a]);
+        state.set_active_dataset(b);
+        assert_eq!(state.dataset_scope, vec![a]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn file_aggregates_follow_global_scope() {
+        let first = sample_path("scope-summary");
+        let root = first.parent().unwrap();
+        let second = root.join("second.csv");
+        std::fs::write(&second, SAMPLE).unwrap();
+        let mut state = AppState::new();
+        state
+            .append_files(&[
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ])
+            .unwrap();
+        let a = state.datasets[0];
+        state.set_dataset_scope(vec![a]);
+        assert_eq!(state.file_summary.len(), 1);
+        assert_eq!(state.bin_stats.len(), 1);
+        assert_eq!(state.lot_summary.as_ref().unwrap().rows.len(), 1);
+        state.set_dataset_scope(vec![]);
+        assert!(state.file_summary.is_empty());
+        assert!(state.bin_stats.is_empty());
+        assert_eq!(state.lot_summary.as_ref().unwrap().rows.len(), 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn missing_active_item_keeps_file_aggregates_and_clears_active_views() {
+        let path = sample_path("scope-missing-item");
+        let mut state = AppState::new();
+        state
+            .append_files(&[path.to_string_lossy().into_owned()])
+            .unwrap();
+        state.active_item = Some(ItemId(999));
+        state.refresh();
+        assert_eq!(state.file_summary.len(), 1);
+        assert_eq!(state.bin_stats.len(), 1);
+        assert_eq!(state.lot_summary.as_ref().unwrap().rows.len(), 1);
+        assert!(state.series.is_none());
+        assert!(state.distribution.is_none());
+        assert!(state.site_series.is_none());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

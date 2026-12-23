@@ -19,7 +19,7 @@ ADR-0001 在 2026-12-07 选择 `eframe` + `egui`，理由是不引入 WebView、
 
 ## 决策
 
-使用 **Qt 6.8 LTS（msvc2022_64）+ QML**，通过 **CXX-Qt** 与 Rust 集成，新增 `crates/ft-app-qt`（bin `ft-app-qt`）。`ft-app-egui` 保留到功能对齐后移除。
+使用 **Qt 6.8 LTS（msvc2022_64）+ QML**，通过 **CXX-Qt** 与 Rust 集成，新增 `crates/ft-app-qt`（bin `ft-app-qt`）。旧的 `ft-app-egui` 已在功能对齐后移除。
 
 分层：
 
@@ -62,7 +62,7 @@ ADR-0001 在 2026-12-07 选择 `eframe` + `egui`，理由是不引入 WebView、
 - **许可证义务**：LGPLv3 要求动态链接、随包提供 Qt 库与许可证文本、允许用户替换 Qt DLL。发行包内附 `LICENSES/qt-LGPL-3.0.txt` 与说明。
 - **构建依赖**：需要 Qt SDK 与 MSVC 工具链；由脚本注入环境变量，CI/新机器按 README 安装。
 - **图表自绘**：没有 Qt Charts，散点/直方/折线/Wafer 需要自己实现，工作量转移到 `chart.rs`。
-- **双 UI 过渡期**：对齐前 `ft-app-egui` 仍可运行，两套 UI 并存，直到 P4 删除。
+- **旧 UI 已移除**：功能对齐后已删除 `ft-app-egui`，Qt 前端是唯一桌面入口。
 
 ## 验证约定
 

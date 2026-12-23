@@ -123,25 +123,47 @@ fn parse_standard(
         .ok_or_else(|| AnalysisError::Parse("Result row not found".into()))?;
 
     let names = &rows[result_row];
-    let start_col = 2usize;
+
+    // Locate metadata columns by name so they are never treated as test items.
+    // Their position varies across product models / report layouts.
+    let meta = find_meta_columns(rows, result_row);
+    let result_col = names
+        .iter()
+        .position(|c| c.trim().eq_ignore_ascii_case("result"))
+        .unwrap_or(0);
+    let uut_col = names
+        .iter()
+        .position(|c| c.trim().eq_ignore_ascii_case("uut"))
+        .unwrap_or_else(|| result_col.saturating_add(1));
+    let meta_cols: std::collections::BTreeSet<usize> = [meta.site, meta.hard, meta.soft]
+        .into_iter()
+        .flatten()
+        .collect();
+
     let mut last_col = names.len().saturating_sub(1);
-    while last_col > start_col && names.get(last_col).is_none_or(|s| s.trim().is_empty()) {
+    while last_col > 0 && names.get(last_col).is_none_or(|s| s.trim().is_empty()) {
         last_col -= 1;
     }
-    if last_col < start_col {
+
+    // Test-item columns are every named column except Result/UUT and metadata.
+    // Deriving from the header (not a fixed offset) keeps unknown models working.
+    let item_cols: Vec<usize> = (0..=last_col)
+        .filter(|&col| {
+            col != result_col
+                && col != uut_col
+                && !meta_cols.contains(&col)
+                && names.get(col).is_some_and(|s| !s.trim().is_empty())
+        })
+        .collect();
+    if item_cols.is_empty() {
         return Err(AnalysisError::Parse("no test item columns".into()));
     }
 
     let lower_row = rows.get(result_row + 1);
     let upper_row = rows.get(result_row + 2);
     let mut test_items = Vec::new();
-    for (offset, col) in (start_col..=last_col).enumerate() {
-        let name = names
-            .get(col)
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("Item {}", offset + 1));
+    for (offset, &col) in item_cols.iter().enumerate() {
+        let name = names[col].trim().to_string();
         let lower_limit = lower_row
             .and_then(|r| r.get(col))
             .and_then(|s| parse_measurement(Some(s)));
@@ -158,21 +180,42 @@ fn parse_standard(
         });
     }
 
-    let meta = find_meta_columns(rows, result_row);
     let header = extract_header_info(rows, result_row, source_path);
 
+    // Data starts right after the limit rows; skip a leading unit row (a row
+    // whose measurement cells parse as text rather than numbers).
+    let mut data_start = result_row + 3;
+    if let Some(unit_row) = rows.get(data_start) {
+        let text_cells = item_cols
+            .iter()
+            .filter_map(|&col| unit_row.get(col).map(|s| s.trim()))
+            .filter(|s| !s.is_empty())
+            .count();
+        let numeric_cells = item_cols
+            .iter()
+            .filter(|&&col| {
+                unit_row
+                    .get(col)
+                    .and_then(|s| parse_measurement(Some(s)))
+                    .is_some()
+            })
+            .count();
+        if text_cells > 0 && numeric_cells == 0 {
+            data_start += 1;
+        }
+    }
+
     let mut inputs = Vec::new();
-    for row in rows.iter().skip(result_row + 3) {
-        if row.len() < 2 || row[0].trim().is_empty() {
+    for row in rows.iter().skip(data_start) {
+        if row.len() <= result_col || row[result_col].trim().is_empty() {
             continue;
         }
-        let values: Vec<Option<String>> = (start_col..=last_col)
-            .map(|col| row.get(col).cloned())
-            .collect();
+        let values: Vec<Option<String>> =
+            item_cols.iter().map(|&col| row.get(col).cloned()).collect();
         inputs.push(RowInput {
             values,
-            result: Some(row[0].trim().to_string()),
-            uut: row.get(1).cloned(),
+            result: Some(row[result_col].trim().to_string()),
+            uut: row.get(uut_col).cloned(),
             site: meta.site.and_then(|i| row.get(i).cloned()),
             hard_bin: meta.hard.and_then(|i| row.get(i).cloned()),
             soft_bin: meta.soft.and_then(|i| row.get(i).cloned()),
@@ -254,8 +297,10 @@ struct MetaColumns {
 
 fn find_meta_columns(rows: &[Vec<String>], result_row: usize) -> MetaColumns {
     let mut meta = MetaColumns::default();
-    for row in rows.iter().take(result_row + 1) {
-        for (i, cell) in row.iter().enumerate() {
+    // Only inspect the header row itself. Scanning earlier metadata lines can
+    // pick up a stray "Site:" label and misidentify a real test column.
+    if let Some(header) = rows.get(result_row) {
+        for (i, cell) in header.iter().enumerate() {
             let key = normalize_key(cell);
             if meta.site.is_none() && key == "site" {
                 meta.site = Some(i);

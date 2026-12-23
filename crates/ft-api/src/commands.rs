@@ -37,6 +37,21 @@ impl GroupBy {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopeMode {
+    #[default]
+    Global,
+    Current,
+    Custom,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChartScope {
+    pub mode: ScopeMode,
+    pub datasets: Vec<DatasetId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportFormat {
@@ -54,6 +69,21 @@ pub enum Command {
         paths: Vec<String>,
     },
     Parse {
+        datasets: Vec<DatasetId>,
+    },
+    RemoveDataset {
+        dataset: DatasetId,
+    },
+    ClearDatasets,
+    SetActiveDataset {
+        dataset: DatasetId,
+    },
+    SetDatasetScope {
+        datasets: Vec<DatasetId>,
+    },
+    SetChartScope {
+        chart: String,
+        mode: ScopeMode,
         datasets: Vec<DatasetId>,
     },
     SetFilter {

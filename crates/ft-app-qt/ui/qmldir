@@ -1,0 +1,27 @@
+module Ft.App
+singleton Theme 1.0 Theme.qml
+singleton I18n 1.0 I18n.qml
+Main 1.0 Main.qml
+AppMenuBar 1.0 AppMenuBar.qml
+AppMenu 1.0 AppMenu.qml
+AppMenuItem 1.0 AppMenuItem.qml
+AppButton 1.0 AppButton.qml
+AppCheckbox 1.0 AppCheckbox.qml
+AppTextField 1.0 AppTextField.qml
+AppComboBox 1.0 AppComboBox.qml
+AppSlider 1.0 AppSlider.qml
+AppSwitch 1.0 AppSwitch.qml
+ChartGallery 1.0 ChartGallery.qml
+DataPanel 1.0 DataPanel.qml
+DataTable 1.0 DataTable.qml
+InspectorPanel 1.0 InspectorPanel.qml
+ReportTable 1.0 ReportTable.qml
+SettingsDialog 1.0 SettingsDialog.qml
+ScatterPage 1.0 ScatterPage.qml
+SiteChart 1.0 SiteChart.qml
+SiteBarChart 1.0 SiteBarChart.qml
+BoxPlotChart 1.0 BoxPlotChart.qml
+HistogramChart 1.0 HistogramChart.qml
+YieldChart 1.0 YieldChart.qml
+RailButton 1.0 RailButton.qml
+ChartToolbar 1.0 ChartToolbar.qml

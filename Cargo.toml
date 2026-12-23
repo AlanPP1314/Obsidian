@@ -12,14 +12,13 @@ members = [
     "crates/ft-viz",
     "crates/ft-script",
     "crates/ft-app-core",
-    "crates/ft-app-egui",
     "crates/ft-app-qt",
     "crates/ft-export",
     "crates/ft-cli",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"
@@ -36,7 +35,6 @@ ft-analysis = { path = "crates/ft-analysis" }
 ft-viz = { path = "crates/ft-viz" }
 ft-script = { path = "crates/ft-script" }
 ft-app-core = { path = "crates/ft-app-core" }
-ft-app-egui = { path = "crates/ft-app-egui" }
 ft-app-qt = { path = "crates/ft-app-qt" }
 ft-export = { path = "crates/ft-export" }
 ft-cli = { path = "crates/ft-cli" }
@@ -49,10 +47,6 @@ encoding_rs = "0.8"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
 log = "0.4"
 rhai = { version = "1.27", default-features = false, features = ["std"] }
-eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow"] }
-egui = "0.32.3"
-egui_extras = { version = "0.32.3", default-features = false }
-egui_plot = "0.33.0"
 rust_xlsxwriter = "0.86"
 
 [profile.release]

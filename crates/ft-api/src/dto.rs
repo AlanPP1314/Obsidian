@@ -65,6 +65,7 @@ pub struct SiteSeriesDto {
     pub sites: Vec<i32>,
     pub site_values: BTreeMap<i32, Vec<f64>>,
     pub site_results: BTreeMap<i32, Vec<String>>,
+    pub site_rows: BTreeMap<i32, Vec<usize>>,
     pub lower_limit: Option<f64>,
     pub upper_limit: Option<f64>,
 }

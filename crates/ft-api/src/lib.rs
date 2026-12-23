@@ -9,7 +9,7 @@ pub mod dto;
 pub mod job;
 pub mod query;
 
-pub use commands::{Command, CommandReceipt, Filter, GroupBy};
+pub use commands::{ChartScope, Command, CommandReceipt, Filter, GroupBy, ScopeMode};
 pub use dto::{
     BinStatDto, DistributionDto, FileSummaryDto, LotSummaryDto, LotSummaryRow, ParseOutcomeDto,
     SiteSeriesDto, TestItemInfo, TestItemSeriesDto, WaferDieDto, WaferMapDto,

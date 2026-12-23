@@ -1,14 +1,21 @@
-# FT Analysis（Rust 重构版）
+# Obsidian（FT 报告分析工作台）
 
-对 `D:\Public\build` 中 Python 3 + PyQt6 版 FT 数据分析器的等价重构。目标是在保持 `.ftc` 缓存、数值统计与文件解析行为一致的前提下，把界面、批处理与脚本统一到一套 Rust 契约上，并吸收 JMP 在列式分析、分布平台、能力指数与脚本化方面的设计。
+Obsidian 是对 `D:\Public\build` 中 Python 3 + PyQt6 版 FT 数据分析器的等价重构，也是本项目桌面端的产品名称（原内部名称 FT Analyzer / `ft-app-qt`）。目标是在保持 `.ftc` 缓存、数值统计与文件解析行为一致的前提下，把界面、批处理与脚本统一到一套 Rust 契约上，并吸收 JMP 在列式分析、分布平台、能力指数与脚本化方面的设计。
 
 - 解析：CSV/TXT 报告（编码自动探测、`Result` 行定位、LSL/USL 提取）
 - 存储：`.ftc` v2 列式缓存（与 Python 版双向兼容）
 - 统计：numpy 位级一致的均值/标准差/分位数/分箱/Cp/Cpk
 - 视图：主图表、文件汇总、Bin 统计、Lot Summary、Site 分布、正态分布、Yield 趋势、Wafer Map
-- 入口：桌面 GUI、批处理 CLI、Rhai 脚本
+- 入口：桌面 GUI（`Obsidian.exe`）、批处理 CLI、Rhai 脚本
 
 REA 分析与架构决策见 `docs/rea-analysis.md` 与 `docs/adr/`。
+
+## 下载与更新
+
+- 正式发布页：<https://github.com/AlanPP1314/Obsidian/releases/latest>
+- 发布产物：`Obsidian-<版本>-windows-x64.zip`（便携版，已用 `windeployqt` 附带 Qt 6.8.3 运行时，解压后直接运行 `Obsidian.exe`）与对应 `.sha256` 校验文件。
+- 应用内更新：点击左侧工具栏底部「设置」，在「更新」区域可检查更新、下载更新包并安装重启；默认更新源为 GitHub 最新 Release API，也可切换为自定义 JSON 清单（字段：`version`、`downloadUrl`、`pageUrl`、`notes`，示例见 `crates/ft-app-qt/src/updater.rs` 的测试）。
+- 设置持久化：`%APPDATA%\Obsidian\settings\settings.json`（可用环境变量 `OBSIDIAN_CONFIG_DIR` 覆盖），包含主题（浅色/深色/跟随系统）、语言（简体中文/English）、更新源与自动检查开关。
 
 ## 工作区
 
@@ -25,61 +32,57 @@ REA 分析与架构决策见 `docs/rea-analysis.md` 与 `docs/adr/`。
 | `ft-viz` | 与渲染器无关的 `ChartSpec`/`Mark`/`Encoding`/注记 |
 | `ft-script` | Rhai 引擎、资源限制、命令记录 |
 | `ft-app-core` | 与 UI 无关的 `AppState`、命令分发、视图数据 |
-| `ft-app-egui` | eframe/egui 桌面界面（`ft-app`） |
+| `ft-app-qt` | Obsidian 桌面界面（Qt 6 / QML），CXX-Qt 桥接 Rust 后端，产物为 `Obsidian.exe` |
 | `ft-export` | SVG/CSV/XLSX 导出 |
 | `ft-cli` | `parse`/`aggregate`/`script`/`export` 批处理入口 |
 
-依赖方向为单向：`ft-domain` 是叶子；`ft-app-core` 不依赖 egui；`ft-cli` 不链接 GUI。
+依赖方向为单向：`ft-domain` 是叶子；`ft-app-core` 不依赖任何 GUI 框架；`ft-cli` 不链接 GUI。
 
 ## 构建
 
-工具链由 `rust-toolchain.toml` 固定为 `1.90.0-x86_64-pc-windows-gnu`。
-
-### Windows GNU 的 `dlltool` 前置步骤
-
-`webbrowser` 等依赖使用 `#[link(kind = "raw-dylib")]`，rustc 会调用 `dlltool` 生成导入库，而 rustup 的 GNU 工具链没有可用的汇编器。仓库提供一个小 shim，把 rustc 用到的 `-d/-D/-l` 参数映射到 MSVC 的 `lib.exe`：
-
-```bash
-rustc -O tools/dlltool-shim/src/main.rs -o target/tools/dlltool.exe
-```
-
-之后用脚本构建即可（脚本会自动完成上述步骤并把 shim 加入 `PATH`）：
+工具链由 `rust-toolchain.toml` 固定为 `1.90.0-x86_64-pc-windows-msvc`。Qt 6.8.3（msvc2022_64）默认路径为 `D:/Qt/6.8.3/msvc2022_64`，可用 `FT_QT_DIR` 覆盖。`scripts/build.sh` / `scripts/build.ps1` 会注入 `QMAKE`、`QT_VERSION_MAJOR` 并把 Qt `bin` 加入 `PATH`；直接运行 `cargo build` 需自行设置这些环境变量。
 
 ```bash
 ./scripts/build.sh build --workspace
 ./scripts/build.sh test --workspace
-./scripts/build.sh run -p ft-app
+./scripts/build.sh run -p ft-app-qt
 ```
 
 PowerShell：
 
 ```powershell
 .\scripts\build.ps1 build --workspace
-.\scripts\build.ps1 run -p ft-app
+.\scripts\build.ps1 run -p ft-app-qt
 ```
 
-> 直接运行 `cargo build` 需要自行把 `target/tools` 放进 `PATH`，否则会报 `Error calling dlltool`。
+构建产物位于 `target\debug\Obsidian.exe`（`-p ft-app-qt` 的二进制目标名为 `Obsidian`）。
 
 ### 依赖版本锁定
 
-`Cargo.lock` 固定了以下版本，**不要随意 `cargo update`**：
+`Cargo.lock` 固定现有版本，**不要随意 `cargo update`**：`ahash` 0.8.11 / `const-random` 0.1.17 用于避开 `getrandom 0.4` 的链接需求。原 GNU 目标下的 `raw-dylib` 相关固定项（`parking_lot` / `libloading` / `arboard`）已随工具链切换到 MSVC、旧 GUI 框架移除而不再出现在依赖图中。
 
-| crate | 固定版本 | 原因 |
-| --- | --- | --- |
-| `parking_lot` | 0.12.3（`parking_lot_core` 0.9.10） | 0.12.5 / 0.9.12 组合在 GNU 目标下启动即崩溃 |
-| `libloading` | 0.8.5 | 0.8.9 走 `windows-link` 的 `raw-dylib` 路径 |
-| `arboard` | 3.4.1 | 3.7 引入 `windows-sys 0.61`，增加 `raw-dylib` 依赖面 |
-| `ahash` / `const-random` | 0.8.11 / 0.1.17 | 避免 `getrandom 0.4` 链接需求 |
-
-升级任一项后，请重新执行 `./scripts/build.sh run -p ft-app` 做启动冒烟；若崩溃再回退。
+升级任一项后，请重新执行 `./scripts/build.sh run -p ft-app-qt` 做启动冒烟；若崩溃再回退。
 
 ### 运行 GUI
 
 ```bash
-./scripts/build.sh run -p ft-app
+./scripts/build.sh run -p ft-app-qt
 ```
 
-中文界面会加载 `C:\Windows\Fonts\msyh.ttc`（或 `msyhbd.ttc`、`simhei.ttf`、`Deng.ttf`、`simsun.ttc`）。可用 `FT_UI_FONT` 指定字体文件。
+界面字体由 `crates/ft-app-qt/src/main.rs` 中的 QML 字体链设置（`Segoe UI Variable Text → Segoe UI → Microsoft YaHei UI → Microsoft YaHei`），无需额外的字体环境变量。QML 模块通过 `crates/ft-app-qt/ui/qmldir` 描述（含 `Theme` / `I18n` 单例），新增 QML 文件需同步加入 `build.rs` 的 `qml_files`。
+
+### 发布与版本管理
+
+- 版本号唯一来源：根 `Cargo.toml` 的 `[workspace.package].version`，遵循 SemVer，变更同时更新 `CHANGELOG.md`。
+- 发布标签：`vMAJOR.MINOR.PATCH`（例如 `v1.0.0`）。推送标签会触发 `.github/workflows/release.yml`，在 Windows Runner 上测试、构建并发布 GitHub Release 资产。
+- 本地打包（需要 Qt 6.8.3 MSVC 2022 x64）：
+
+  ```powershell
+  .\scripts\package.ps1 -Version 1.0.0
+  # 产物：dist\Obsidian-1.0.0-windows-x64.zip 与 .sha256
+  ```
+
+- 更新检测与下载实现：`crates/ft-app-qt/src/updater.rs`（WinHTTP HTTPS/重定向、ZIP 校验解压、PowerShell 替换重启）；设置持久化实现：`crates/ft-app-qt/src/settings.rs`。
 
 ## CLI
 
@@ -117,7 +120,7 @@ PowerShell：
 | 列切换器 | `active_item` + 右侧测试项下拉 | 已实现 |
 | 分布平台 | 正态分布视图：直方图 + 正态曲线 + 偏度/峰度 | 已实现 |
 | 能力分析 | `ft_stats::compute_capability`（Cp/Cpk/CPU/CPL） | 已实现 |
-| 图形生成器 | `ft_viz::ChartSpec`（Mark/Encoding/Scale/Facet/Annotation） | 规范已实现，渲染由 egui/导出消费 |
+| 图形生成器 | `ft_viz::ChartSpec`（Mark/Encoding/Scale/Facet/Annotation） | 规范已实现，渲染由 Qt/QML 与导出消费 |
 | 行选择联动 | `Selection`/`SelectionId`，单击选中、状态栏同步 | 已实现 |
 | 数据筛选 | `Filter::{All, PassOnly, FailOnly, FirstFail}` | 已实现 |
 | 离群剔除 | 分布查询的 `iqr_k` 参数（UI 复选框） | 已实现 |
@@ -132,15 +135,15 @@ PowerShell：
 - 批量并行解析与 `FT_PARSE_MEMORY_BUDGET_MB` 并发压制；当前为顺序解析。
 - `First Fail` 的完整语义校验（筛选已接线，尚未对照原版逐项验证）。
 - PDF/PNG 导出（`ft-export` 目前是 SVG/CSV/XLSX）。
-- 表格虚拟化：`egui::Grid` 适合中小数据量，超大 Lot 需改为虚拟列表。
-- 配置写回（当前只读取 `config/app_settings.json` 的筛选默认值）。
+- 表格虚拟化：当前 `DataTable` 按行绘制超大 Lot 时仍需检验滚动性能，必要时改为 `TableView` 虚拟化。
+- 语言切换当前覆盖菜单、设置与更新界面，图表与数据面板内部标签仍为中文。
 
 ## 测试
 
 ```bash
 ./scripts/build.sh test --workspace
 ./scripts/build.sh clippy --workspace --all-targets -- -D warnings
-./scripts/build.sh fmt --check
+./scripts/build.sh fmt --all -- --check
 ```
 
-覆盖重点：CSV/编码边界、`.ftc` roundtrip 与失效、numpy 统计契约、Wafer 解析与合并、端到端解析→查询→统计、CLI 导出、SVG 元素数量。
+覆盖重点：CSV/编码边界、`.ftc` roundtrip 与失效、numpy 统计契约、Wafer 解析与合并、端到端解析→查询→统计、CLI 导出、SVG 元素数量、设置持久化、版本检查/本地 HTTP 重定向下载/解压与安装脚本生成。

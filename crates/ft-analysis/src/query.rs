@@ -72,6 +72,24 @@ impl QueryEngine {
                 let ds = self.dataset(*dataset)?;
                 Ok(QueryResult::YieldTrend(yield_trend(&ds, *item)?))
             }
+            Query::YieldTrendMulti { datasets, item } => {
+                let mut out = Vec::new();
+                let mut pass = 0usize;
+                let mut total = 0usize;
+                for id in datasets {
+                    let ds = self.dataset(*id)?;
+                    let results = ds.store.row_results()?;
+                    for r in results.iter() {
+                        total += 1;
+                        if r.as_deref().is_some_and(ft_io::value::is_pass_token) {
+                            pass += 1;
+                        }
+                        out.push((pass as f64 / total as f64 * 10000.0).round() / 100.0);
+                    }
+                }
+                let _ = item;
+                Ok(QueryResult::YieldTrend(out))
+            }
             Query::LotSummary { datasets, group_by } => {
                 let mut rows = Vec::new();
                 for id in datasets {
@@ -253,6 +271,7 @@ pub fn site_series(
 
     let mut site_values: BTreeMap<i32, Vec<f64>> = BTreeMap::new();
     let mut site_results: BTreeMap<i32, Vec<String>> = BTreeMap::new();
+    let mut site_rows: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
     for (i, value) in values.iter().enumerate() {
         if !keep.get(i).copied().unwrap_or(false) || value.is_nan() {
             continue;
@@ -268,6 +287,7 @@ pub fn site_series(
             .entry(site)
             .or_default()
             .push(results.get(i).cloned().flatten().unwrap_or_default());
+        site_rows.entry(site).or_default().push(i);
     }
 
     Ok(SiteSeriesDto {
@@ -276,6 +296,7 @@ pub fn site_series(
         sites: site_values.keys().copied().collect(),
         site_values,
         site_results,
+        site_rows,
         lower_limit: info.lower_limit,
         upper_limit: info.upper_limit,
     })

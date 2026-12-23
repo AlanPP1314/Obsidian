@@ -44,14 +44,14 @@ REA（Resource–Event–Agent）把系统拆成三类原语：**资源**是可�
 
 | 代理 | 职责 | 原 Python 位置 | Rust 落点 |
 | --- | --- | --- | --- |
-| 用户（测试/产品工程师） | 发起事件、判断结果 | GUI | `ft-app-egui` |
+| 用户（测试/产品工程师） | 发起事件、判断结果 | GUI | `ft-app-qt` |
 | 文件发现代理 | 枚举、去重、排除 Bin CSV | `core/columnar_parser.py` 周边逻辑 | `ft-io::fs` |
 | 解析代理 | 定位 `Result` 行、读取 LSL/USL、构造列 | `core/columnar_parser.py` | `ft-analysis::parse` |
 | 缓存代理 | 指纹、原子写、列式编解码 | `core/columnar_store.py` | `ft-store` |
 | 统计代理 | pairwise 求和、两遍标准差、Cp/Cpk、分箱 | `core/stats.py`、`core/normal_distribution_stats.py` | `ft-stats` |
 | 查询代理 | 把筛选/分组翻译为序列与汇总 | `core/ft_pyqtgraph_analyzer.py` 内联 | `ft-analysis::query` |
 | Wafer 代理 | 8 种格式检测、合并规则、配色 | `models/wafer_map_data.py`、`ui/wafer_map_bin_colors.py` | `ft-wafer` |
-| 图表代理 | 散点/直方图/趋势的绘制与交互 | pyqtgraph | `egui_plot` + 自绘 Wafer |
+| 图表代理 | 散点/直方图/趋势的绘制与交互 | pyqtgraph | QML `Canvas` + Rust 自绘 Wafer |
 | 导出代理 | SVG/CSV/XLSX | 原版分散的保存逻辑 | `ft-export` |
 | 脚本代理 | 受限脚本执行与命令记录 | 无（新增） | `ft-script`（Rhai） |
 
@@ -75,14 +75,14 @@ REA（Resource–Event–Agent）把系统拆成三类原语：**资源**是可�
 ```
 ft-domain ← ft-config / ft-io / ft-store / ft-stats / ft-wafer / ft-api
 ft-api ← ft-analysis / ft-viz / ft-script
-上述 ← ft-app-core ← ft-app-egui
+上述 ← ft-app-core ← ft-app-qt
 ft-viz + ft-domain ← ft-export
 ft-analysis / ft-script / ft-export ← ft-cli
 ```
 
 - `ft-domain` 默认不依赖 serde，保证领域层可独立测试；需要序列化时由上层打开 `serde` feature。
-- `ft-app-core` 不依赖 egui，因此 CLI 与未来其它前端可以复用同一状态机。
-- `ft-cli` 不依赖 GUI crate，交叉编译和服务器批处理不受 OpenGL/winit 影响。
+- `ft-app-core` 不依赖任何 GUI 框架，因此 CLI 与未来其它前端可以复用同一状态机。
+- `ft-cli` 不依赖 GUI crate，交叉编译和服务器批处理不受 Qt 运行时影响。
 
 **有意不移植的代码**（在 Python 端未接线或已知失效）：
 
@@ -97,7 +97,7 @@ ft-analysis / ft-script / ft-export ← ft-cli
 **已知缺陷不复刻**：
 
 - 100ms `autoRange` 覆盖 `_set_optimal_view_range`：Rust 版让用户缩放/复位，不做定时抢焦点。
-- 图例重复/错位：`egui_plot` 图例由系列名驱动，每个系列只注册一次。
+- 图例重复/错位：按系列名去重，每个系列只注册一次。
 - 鼠标移动写 INFO 日志：改为悬停 tooltip，不落日志。
 - `cp = inf` 直接 `json.dumps` 产生非法 JSON：DTO 层显式处理非有限值（`StatValue`），序列化保持合法。
 

@@ -20,7 +20,7 @@ Rust 版有三个执行入口：桌面 GUI、批处理 CLI、Rhai 脚本。如�
 - DTO：`TestItemSeriesDto`、`DistributionDto`、`LotSummaryDto` 等，字段名尽量对齐 Python 字典，便于 diff。
 - 错误：领域错误用 `thiserror` 枚举，UI 层只负责展示。
 
-`ft-app-core::AppState` 实现“命令/查询 → 状态 → DTO”的状态机，不依赖 egui。GUI 只做三件事：把控件事件翻译成命令、调用 `refresh()`、渲染 DTO。CLI 与脚本直接调用同一套 `QueryEngine`/`AppState`。
+`ft-app-core::AppState` 实现“命令/查询 → 状态 → DTO”的状态机，不依赖任何 GUI 框架。GUI 只做三件事：把控件事件翻译成命令、调用 `refresh()`、渲染 DTO。CLI 与脚本直接调用同一套 `QueryEngine`/`AppState`。
 
 ## 备选方案
 
@@ -46,5 +46,5 @@ Rust 版有三个执行入口：桌面 GUI、批处理 CLI、Rhai 脚本。如�
 
 ## 非目标
 
-- 不把 egui 类型泄漏到 `ft-app-core`。
+- 不把任何 GUI 框架的类型泄漏到 `ft-app-core`。
 - 不让 `ft-cli` 链接 GUI crate（当前依赖图已保证）。

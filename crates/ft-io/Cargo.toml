@@ -10,5 +10,6 @@ description = "Encoding, CSV, local discovery and archive input for FT reports"
 ft-domain = { workspace = true }
 encoding_rs = { workspace = true }
 zip = { workspace = true }
+sevenz-rust2 = { version = "=0.20.2", features = ["util", "compress"] }
 log = { workspace = true }
 thiserror = { workspace = true }

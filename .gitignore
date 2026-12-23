@@ -8,7 +8,15 @@
 *.tmp
 .cache/
 
-# Editor / OS files
+# Local release packaging output
+/dist/
+
+# Large local sample reports
+/fixtures/
+
+# Editor / agent workspace metadata
+.codebuddy/
+.superpowers/
 .idea/
 .vscode/
 .DS_Store

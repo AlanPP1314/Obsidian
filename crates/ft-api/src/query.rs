@@ -37,6 +37,10 @@ pub enum Query {
         dataset: DatasetId,
         item: ItemId,
     },
+    YieldTrendMulti {
+        datasets: Vec<DatasetId>,
+        item: ItemId,
+    },
     LotSummary {
         datasets: Vec<DatasetId>,
         group_by: GroupBy,
