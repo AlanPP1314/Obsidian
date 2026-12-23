@@ -61,7 +61,7 @@ jobs:
           QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake.exe
           QT_VERSION_MAJOR: "6"
         run: |
-          cargo test -p ft-app-core -p ft-app-qt -- --test-threads=1 --nocapture
+          cargo test -p ft-app-core -p ft-app-qt -- --test-threads=1
 
       - name: Package
         shell: pwsh

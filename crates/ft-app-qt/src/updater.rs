@@ -264,7 +264,6 @@ fn sanitize_component(text: &str) -> String {
 pub fn download_and_extract(
     url: &str,
     version: &str,
-    total_bytes: u64,
     progress: &mut dyn FnMut(f64),
 ) -> Result<StagedUpdate, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -279,19 +278,7 @@ pub fn download_and_extract(
     }
     std::fs::create_dir_all(&root).map_err(|err| format!("无法创建更新目录：{err}"))?;
     let archive_path = root.join("update.zip");
-    let mut downloaded: u64 = 0;
-    let mut last_percent = -1i32;
-    let mut on_chunk = |chunk: &[u8]| {
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-        if total_bytes > 0 {
-            let percent = ((downloaded as f64 / total_bytes as f64).clamp(0.0, 1.0) * 100.0) as i32;
-            if percent != last_percent {
-                last_percent = percent;
-                progress(percent as f64 / 100.0);
-            }
-        }
-    };
-    if let Err(err) = http::download(url, &archive_path, &mut on_chunk) {
+    if let Err(err) = http::download(url, &archive_path, progress) {
         let _ = std::fs::remove_file(&archive_path);
         return Err(match err.status {
             Some(code) => format!("下载更新包失败（HTTP {code}）"),
@@ -482,451 +469,196 @@ pub fn launch_installer(
 }
 
 mod http {
+    use std::io::Read;
     use std::path::Path;
+    use std::process::{Command, Stdio};
 
     use super::HttpError;
 
-    #[cfg(windows)]
+    const USER_AGENT: &str = concat!("Obsidian/", env!("CARGO_PKG_VERSION"));
+
+    fn curl_program() -> &'static str {
+        "curl.exe"
+    }
+
+    fn stderr_tail(text: &str) -> String {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return "curl 请求失败".to_string();
+        }
+        trimmed.chars().take(200).collect()
+    }
+
     pub fn get_text(url: &str) -> Result<String, HttpError> {
-        let mut body = Vec::new();
-        super::winhttp::request_stream(url, |chunk| {
-            if body.len() + chunk.len() > super::MAX_MANIFEST_BYTES {
-                return Err(HttpError::new("更新源响应过大"));
-            }
-            body.extend_from_slice(chunk);
-            Ok(())
-        })?;
-        String::from_utf8(body).map_err(|_| HttpError::new("更新源响应不是有效 UTF-8"))
+        let output = Command::new(curl_program())
+            .args([
+                "-sS",
+                "--location",
+                "--max-time",
+                "30",
+                "--connect-timeout",
+                "15",
+                "--max-filesize",
+                "4194304",
+                "-A",
+                USER_AGENT,
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-H",
+                "X-GitHub-Api-Version: 2022-11-28",
+                "-w",
+                "\n%{http_code}",
+                url,
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| HttpError::new(format!("无法启动 curl.exe：{err}")))?;
+        if !output.status.success() {
+            return Err(HttpError::new(format!(
+                "HTTP 请求失败：{}",
+                stderr_tail(&String::from_utf8_lossy(&output.stderr))
+            )));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let Some((body, status_text)) = stdout.rsplit_once('\n') else {
+            return Err(HttpError::new("HTTP 响应缺少状态码"));
+        };
+        let status = status_text
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| HttpError::new("无法解析 HTTP 状态码"))?;
+        if !(200..300).contains(&status) {
+            let text = body.trim();
+            let message = if text.is_empty() {
+                format!("HTTP {status}")
+            } else {
+                format!(
+                    "HTTP {status}: {}",
+                    text.chars().take(200).collect::<String>()
+                )
+            };
+            return Err(HttpError {
+                status: Some(status),
+                message,
+            });
+        }
+        if body.len() > super::MAX_MANIFEST_BYTES {
+            return Err(HttpError::new("更新源响应过大"));
+        }
+        Ok(body.to_string())
     }
 
-    #[cfg(not(windows))]
-    pub fn get_text(_url: &str) -> Result<String, HttpError> {
-        Err(HttpError::new("当前平台不支持自动更新"))
-    }
-
-    #[cfg(windows)]
     pub fn download(
         url: &str,
         dest: &Path,
-        on_chunk: &mut dyn FnMut(&[u8]),
+        on_progress: &mut dyn FnMut(f64),
     ) -> Result<u64, HttpError> {
-        let file = std::fs::File::create(dest)
-            .map_err(|err| HttpError::new(format!("无法创建下载文件：{err}")))?;
-        let mut writer = std::io::BufWriter::new(file);
-        let mut total: u64 = 0;
-        let result = {
-            let mut write_chunk = |chunk: &[u8]| -> Result<(), HttpError> {
-                use std::io::Write;
-                writer
-                    .write_all(chunk)
-                    .map_err(|err| HttpError::new(format!("写入下载文件失败：{err}")))?;
-                total = total.saturating_add(chunk.len() as u64);
-                on_chunk(chunk);
-                Ok(())
-            };
-            super::winhttp::request_stream(url, &mut write_chunk)
-        };
-        {
-            use std::io::Write;
-            if let Err(err) = writer.flush() {
-                if result.is_ok() {
-                    return Err(HttpError::new(format!("写入下载文件失败：{err}")));
+        let dest_text = dest.to_string_lossy().into_owned();
+        let mut child = Command::new(curl_program())
+            .args([
+                "-S",
+                "--location",
+                "--max-time",
+                "600",
+                "--connect-timeout",
+                "15",
+                "-A",
+                USER_AGENT,
+                "--progress-bar",
+                "-o",
+                &dest_text,
+                "-w",
+                "%{http_code}",
+                url,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| HttpError::new(format!("无法启动 curl.exe：{err}")))?;
+
+        let mut error_tail = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let mut buffer = [0u8; 512];
+            let mut pending = Vec::new();
+            let mut last_percent = -1i32;
+            loop {
+                let read = stderr
+                    .read(&mut buffer)
+                    .map_err(|err| HttpError::new(format!("读取下载进度失败：{err}")))?;
+                if read == 0 {
+                    break;
                 }
-            }
-        }
-        result?;
-        Ok(total)
-    }
-
-    #[cfg(not(windows))]
-    pub fn download(
-        _url: &str,
-        _dest: &Path,
-        _on_chunk: &mut dyn FnMut(&[u8]),
-    ) -> Result<u64, HttpError> {
-        Err(HttpError::new("当前平台不支持自动更新"))
-    }
-}
-
-#[cfg(windows)]
-mod winhttp {
-    use std::ffi::c_void;
-    use std::ptr;
-
-    use super::HttpError;
-
-    type Handle = *mut c_void;
-
-    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-    const WINHTTP_ACCESS_TYPE_NO_PROXY: u32 = 1;
-    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
-    const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
-    const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
-    const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
-    const WINHTTP_QUERY_LOCATION: u32 = 33;
-
-    #[allow(non_snake_case)]
-    #[link(name = "winhttp")]
-    extern "system" {
-        fn WinHttpOpen(
-            agent: *const u16,
-            access_type: u32,
-            proxy: *const u16,
-            proxy_bypass: *const u16,
-            flags: u32,
-        ) -> Handle;
-        fn WinHttpConnect(
-            session: Handle,
-            server_name: *const u16,
-            server_port: u16,
-            reserved: u32,
-        ) -> Handle;
-        fn WinHttpOpenRequest(
-            connect: Handle,
-            verb: *const u16,
-            object_name: *const u16,
-            version: *const u16,
-            accept_types: *const *const u16,
-            flags: u32,
-        ) -> Handle;
-        fn WinHttpSendRequest(
-            request: Handle,
-            headers: *const u16,
-            headers_length: u32,
-            optional: *mut c_void,
-            optional_length: u32,
-            total_length: u64,
-            context: usize,
-        ) -> i32;
-        fn WinHttpReceiveResponse(request: Handle, reserved: *mut c_void) -> i32;
-        fn WinHttpQueryHeaders(
-            request: Handle,
-            info_level: u32,
-            name: *const u16,
-            buffer: *mut c_void,
-            buffer_length: *mut u32,
-            index: *mut u32,
-        ) -> i32;
-        fn WinHttpQueryDataAvailable(request: Handle, available: *mut u32) -> i32;
-        fn WinHttpReadData(
-            request: Handle,
-            buffer: *mut c_void,
-            to_read: u32,
-            read: *mut u32,
-        ) -> i32;
-        fn WinHttpCloseHandle(handle: Handle) -> i32;
-        fn WinHttpSetTimeouts(
-            handle: Handle,
-            resolve_timeout: i32,
-            connect_timeout: i32,
-            send_timeout: i32,
-            receive_timeout: i32,
-        ) -> i32;
-    }
-
-    extern "system" {
-        fn GetLastError() -> u32;
-    }
-
-    struct WinHandle(Handle);
-
-    impl Drop for WinHandle {
-        fn drop(&mut self) {
-            if !self.0.is_null() && self.0 as isize != -1 {
-                unsafe {
-                    WinHttpCloseHandle(self.0);
-                }
-            }
-        }
-    }
-
-    fn to_wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn last_error(op: &str) -> HttpError {
-        let code = unsafe { GetLastError() };
-        HttpError::new(format!("{op} 失败（WinHTTP 错误 {code}）"))
-    }
-
-    struct UrlParts {
-        secure: bool,
-        host: String,
-        port: u16,
-        path: String,
-    }
-
-    fn parse_url(raw: &str) -> Result<UrlParts, HttpError> {
-        let trimmed = raw.trim();
-        let (secure, rest) = if let Some(rest) = trimmed.strip_prefix("https://") {
-            (true, rest)
-        } else if let Some(rest) = trimmed.strip_prefix("http://") {
-            (false, rest)
-        } else {
-            return Err(HttpError::new("URL 必须以 http:// 或 https:// 开头"));
-        };
-        let rest = rest.split('#').next().unwrap_or(rest);
-        let (authority, path) = match rest.find('/') {
-            Some(index) => (&rest[..index], rest[index..].to_string()),
-            None => (rest, "/".to_string()),
-        };
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((host, port))
-                if !host.is_empty()
-                    && !port.is_empty()
-                    && port.chars().all(|c| c.is_ascii_digit()) =>
-            {
-                (
-                    host,
-                    port.parse::<u16>()
-                        .map_err(|_| HttpError::new("URL 端口无效"))?,
-                )
-            }
-            _ => (authority, if secure { 443 } else { 80 }),
-        };
-        let host = host.trim();
-        if host.is_empty() || host.contains('@') || host.contains('/') {
-            return Err(HttpError::new("URL 主机名无效"));
-        }
-        Ok(UrlParts {
-            secure,
-            host: host.to_string(),
-            port,
-            path,
-        })
-    }
-
-    fn resolve_redirect_path(base: &UrlParts, location: &str) -> Result<String, HttpError> {
-        let location = location.trim();
-        if location.starts_with("http://") || location.starts_with("https://") {
-            return Ok(location.to_string());
-        }
-        if location.starts_with("//") {
-            let scheme = if base.secure { "https" } else { "http" };
-            return Ok(format!("{scheme}:{location}"));
-        }
-        let scheme = if base.secure { "https" } else { "http" };
-        let port_part = if (base.secure && base.port != 443) || (!base.secure && base.port != 80) {
-            format!(":{}", base.port)
-        } else {
-            String::new()
-        };
-        if location.starts_with('/') {
-            return Ok(format!("{scheme}://{}{}{location}", base.host, port_part));
-        }
-        let directory = base.path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
-        Ok(format!(
-            "{scheme}://{}{}{directory}/{location}",
-            base.host, port_part
-        ))
-    }
-
-    fn query_status(request: Handle) -> Result<u16, HttpError> {
-        let mut status: u32 = 0;
-        let mut length: u32 = std::mem::size_of::<u32>() as u32;
-        let mut index: u32 = 0;
-        let ok = unsafe {
-            WinHttpQueryHeaders(
-                request,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                ptr::null(),
-                &mut status as *mut u32 as *mut c_void,
-                &mut length,
-                &mut index,
-            )
-        };
-        if ok == 0 {
-            return Err(last_error("WinHttpQueryHeaders(status)"));
-        }
-        Ok(status as u16)
-    }
-
-    fn query_header(request: Handle, info_level: u32) -> Option<String> {
-        let mut length: u32 = 0;
-        let mut index: u32 = 0;
-        unsafe {
-            WinHttpQueryHeaders(
-                request,
-                info_level,
-                ptr::null(),
-                ptr::null_mut(),
-                &mut length,
-                &mut index,
-            );
-        }
-        if length == 0 {
-            return None;
-        }
-        let mut buffer = vec![0u16; (length as usize) / 2 + 1];
-        let ok = unsafe {
-            WinHttpQueryHeaders(
-                request,
-                info_level,
-                ptr::null(),
-                buffer.as_mut_ptr() as *mut c_void,
-                &mut length,
-                &mut index,
-            )
-        };
-        if ok == 0 {
-            return None;
-        }
-        let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-        Some(String::from_utf16_lossy(&buffer[..end]))
-    }
-
-    fn read_response<F>(request: Handle, mut on_read: F) -> Result<(), HttpError>
-    where
-        F: FnMut(&[u8]) -> Result<(), HttpError>,
-    {
-        loop {
-            let mut available: u32 = 0;
-            let ok = unsafe { WinHttpQueryDataAvailable(request, &mut available) };
-            if ok == 0 {
-                return Err(last_error("WinHttpQueryDataAvailable"));
-            }
-            if available == 0 {
-                return Ok(());
-            }
-            let to_read = available.min(64 * 1024);
-            let mut buffer = vec![0u8; to_read as usize];
-            let mut read: u32 = 0;
-            let ok = unsafe {
-                WinHttpReadData(
-                    request,
-                    buffer.as_mut_ptr() as *mut c_void,
-                    to_read,
-                    &mut read,
-                )
-            };
-            if ok == 0 {
-                return Err(last_error("WinHttpReadData"));
-            }
-            if read == 0 {
-                return Ok(());
-            }
-            buffer.truncate(read as usize);
-            on_read(&buffer)?;
-        }
-    }
-
-    pub fn request_stream<F>(url: &str, mut on_read: F) -> Result<(), HttpError>
-    where
-        F: FnMut(&[u8]) -> Result<(), HttpError>,
-    {
-        let initial = parse_url(url.trim())?;
-        let local = matches!(initial.host.as_str(), "localhost" | "127.0.0.1" | "::1");
-        let access_type = if local {
-            WINHTTP_ACCESS_TYPE_NO_PROXY
-        } else {
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
-        };
-        let agent = to_wide(&format!("Obsidian/{}", env!("CARGO_PKG_VERSION")));
-        let session = unsafe {
-            let handle = WinHttpOpen(agent.as_ptr(), access_type, ptr::null(), ptr::null(), 0);
-            if handle.is_null() {
-                WinHttpOpen(
-                    agent.as_ptr(),
-                    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                    ptr::null(),
-                    ptr::null(),
-                    0,
-                )
-            } else {
-                handle
-            }
-        };
-        if session.is_null() {
-            return Err(last_error("WinHttpOpen"));
-        }
-        let session = WinHandle(session);
-        unsafe {
-            WinHttpSetTimeouts(session.0, 10_000, 15_000, 15_000, 30_000);
-        }
-
-        let mut current = url.trim().to_string();
-        for _ in 0..6 {
-            let parts = parse_url(&current)?;
-            let host = to_wide(&parts.host);
-            let connect = unsafe { WinHttpConnect(session.0, host.as_ptr(), parts.port, 0) };
-            if connect.is_null() {
-                return Err(last_error("WinHttpConnect"));
-            }
-            let connect = WinHandle(connect);
-            let path = to_wide(&parts.path);
-            let verb = to_wide("GET");
-            let version = to_wide("HTTP/1.1");
-            let accept_types: [*const u16; 1] = [ptr::null()];
-            let flags = if parts.secure { WINHTTP_FLAG_SECURE } else { 0 };
-            let request = unsafe {
-                WinHttpOpenRequest(
-                    connect.0,
-                    verb.as_ptr(),
-                    path.as_ptr(),
-                    version.as_ptr(),
-                    accept_types.as_ptr(),
-                    flags,
-                )
-            };
-            if request.is_null() {
-                return Err(last_error("WinHttpOpenRequest"));
-            }
-            let request = WinHandle(request);
-            let headers = to_wide(&format!(
-                "User-Agent: Obsidian/{}\r\nAccept: application/vnd.github+json, application/json\r\nX-GitHub-Api-Version: 2022-11-28\r\n",
-                env!("CARGO_PKG_VERSION")
-            ));
-            let ok = unsafe {
-                WinHttpSendRequest(
-                    request.0,
-                    headers.as_ptr(),
-                    u32::MAX,
-                    ptr::null_mut(),
-                    0,
-                    0,
-                    0,
-                )
-            };
-            if ok == 0 {
-                return Err(last_error("WinHttpSendRequest"));
-            }
-            let ok = unsafe { WinHttpReceiveResponse(request.0, ptr::null_mut()) };
-            if ok == 0 {
-                return Err(last_error("WinHttpReceiveResponse"));
-            }
-            let status = query_status(request.0)?;
-            if matches!(status, 301 | 302 | 303 | 307 | 308) {
-                if let Some(location) = query_header(request.0, WINHTTP_QUERY_LOCATION) {
-                    current = resolve_redirect_path(&parts, &location)?;
-                    continue;
-                }
-            }
-            if !(200..300).contains(&status) {
-                let mut detail = Vec::new();
-                let _ = read_response(request.0, |chunk| {
-                    if detail.len() < 2048 {
-                        let remaining = 2048 - detail.len();
-                        detail.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                pending.extend_from_slice(&buffer[..read]);
+                while let Some(position) = pending
+                    .iter()
+                    .position(|byte| *byte == b'\r' || *byte == b'\n')
+                {
+                    let segment: Vec<u8> = pending.drain(..=position).collect();
+                    let line = String::from_utf8_lossy(&segment[..segment.len().saturating_sub(1)]);
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
                     }
-                    Ok(())
-                });
-                let text = String::from_utf8_lossy(&detail).trim().to_string();
-                let message = if text.is_empty() {
-                    format!("HTTP {status}")
-                } else {
-                    format!(
-                        "HTTP {status}: {}",
-                        text.chars().take(200).collect::<String>()
-                    )
-                };
-                return Err(HttpError {
-                    status: Some(status),
-                    message,
-                });
+                    if let Some(percent_pos) = trimmed.find('%') {
+                        let prefix = &trimmed[..percent_pos];
+                        let digits: String = prefix
+                            .chars()
+                            .rev()
+                            .take_while(|c| c.is_ascii_digit() || *c == '.')
+                            .collect::<String>()
+                            .chars()
+                            .rev()
+                            .collect();
+                        if let Ok(value) = digits.parse::<f64>() {
+                            let percent = (value.clamp(0.0, 100.0)).round() as i32;
+                            if percent != last_percent {
+                                last_percent = percent;
+                                on_progress(percent as f64 / 100.0);
+                            }
+                        }
+                    } else {
+                        error_tail = trimmed.chars().take(200).collect();
+                    }
+                }
             }
-            return read_response(request.0, &mut on_read);
+            if !pending.is_empty() {
+                let line = String::from_utf8_lossy(&pending);
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !trimmed.contains('%') {
+                    error_tail = trimmed.chars().take(200).collect();
+                }
+            }
         }
-        Err(HttpError::new("重定向次数过多"))
+
+        let output = child
+            .wait_with_output()
+            .map_err(|err| HttpError::new(format!("等待 curl.exe 失败：{err}")))?;
+        if !output.status.success() {
+            let message = if error_tail.is_empty() {
+                String::from_utf8_lossy(&output.stderr).trim().to_string()
+            } else {
+                error_tail
+            };
+            let _ = std::fs::remove_file(dest);
+            return Err(HttpError::new(format!(
+                "下载失败：{}",
+                stderr_tail(&message)
+            )));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let status = stdout
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| HttpError::new("无法解析 HTTP 状态码"))?;
+        if !(200..300).contains(&status) {
+            let _ = std::fs::remove_file(dest);
+            return Err(HttpError {
+                status: Some(status),
+                message: format!("HTTP {status}"),
+            });
+        }
+        Ok(std::fs::metadata(dest).map(|meta| meta.len()).unwrap_or(0))
     }
 }
 
@@ -1169,10 +901,7 @@ mod tests {
 
         let mut progress = Vec::new();
         let staged =
-            download_and_extract(&asset.url, "9.9.9", zip_bytes.len() as u64, &mut |value| {
-                progress.push(value)
-            })
-            .unwrap();
+            download_and_extract(&asset.url, "9.9.9", &mut |value| progress.push(value)).unwrap();
         assert_eq!(staged.version, "9.9.9");
         assert_eq!(staged.exe_name, "Obsidian.exe");
         assert!(staged.source_dir.join("Obsidian.exe").is_file());

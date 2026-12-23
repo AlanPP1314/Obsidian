@@ -2097,7 +2097,6 @@ impl qobject::Backend {
             return false;
         }
         let version = release.version.clone();
-        let total = asset.size;
         let qt_thread = self.qt_thread();
         let progress_thread = qt_thread.clone();
         self.as_mut().set_update_busy(true);
@@ -2121,8 +2120,7 @@ impl qobject::Backend {
                         });
                     }
                 };
-                let result =
-                    updater::download_and_extract(&asset.url, &version, total, &mut report);
+                let result = updater::download_and_extract(&asset.url, &version, &mut report);
                 let _ = qt_thread.queue(move |mut backend| {
                     backend.as_mut().apply_download_result(result);
                 });
