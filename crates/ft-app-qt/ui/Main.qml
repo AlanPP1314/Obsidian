@@ -30,7 +30,6 @@ ApplicationWindow {
     property var appSettings: ({
         "theme": "light",
         "language": "zh-CN",
-        "updateSource": "https://api.github.com/repos/AlanPP1314/Obsidian/releases/latest",
         "autoCheckUpdates": true
     })
     property bool updatePromptShown: false
@@ -327,21 +326,15 @@ ApplicationWindow {
         }
     }
 
-    function defaultUpdateSource() {
-        return "https://api.github.com/repos/AlanPP1314/Obsidian/releases/latest";
-    }
-
     function normalizeSettings(raw, fallback) {
         var base = fallback || ({
             "theme": "light",
             "language": "zh-CN",
-            "updateSource": window.defaultUpdateSource(),
             "autoCheckUpdates": true
         });
         var out = {
             "theme": base.theme || "light",
             "language": base.language || "zh-CN",
-            "updateSource": base.updateSource || window.defaultUpdateSource(),
             "autoCheckUpdates": base.autoCheckUpdates === true
         };
         if (!raw) {
@@ -352,9 +345,6 @@ ApplicationWindow {
         }
         if (raw.language === "zh-CN" || raw.language === "en-US") {
             out.language = raw.language;
-        }
-        if (raw.updateSource !== undefined && raw.updateSource !== null) {
-            out.updateSource = String(raw.updateSource);
         }
         if (raw.autoCheckUpdates !== undefined && raw.autoCheckUpdates !== null) {
             out.autoCheckUpdates = raw.autoCheckUpdates === true;

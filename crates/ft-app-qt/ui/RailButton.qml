@@ -63,16 +63,38 @@ Item {
                         ctx.fill();
                     }
                 } else if (button.kind === "preferences") {
+                    var teeth = 8;
+                    var outerRadius = 8.2;
+                    var innerRadius = 5.9;
+                    var step = Math.PI * 2 / teeth;
+                    var halfOuter = 0.14;
+                    var halfInner = 0.25;
                     ctx.beginPath();
-                    ctx.arc(10, 10, 2.8, 0, Math.PI * 2);
-                    ctx.stroke();
-                    for (var tooth = 0; tooth < 8; ++tooth) {
-                        var angle = tooth * Math.PI / 4;
-                        ctx.beginPath();
-                        ctx.moveTo(10 + Math.cos(angle) * 5.0, 10 + Math.sin(angle) * 5.0);
-                        ctx.lineTo(10 + Math.cos(angle) * 7.2, 10 + Math.sin(angle) * 7.2);
-                        ctx.stroke();
+                    for (var i = 0; i < teeth; ++i) {
+                        var center = i * step - Math.PI / 2;
+                        var rootStartAngle = center - halfInner;
+                        var outerStartAngle = center - halfOuter;
+                        var outerEndAngle = center + halfOuter;
+                        var rootEndAngle = center + halfInner;
+                        if (i === 0) {
+                            ctx.moveTo(10 + Math.cos(rootStartAngle) * innerRadius,
+                                10 + Math.sin(rootStartAngle) * innerRadius);
+                        } else {
+                            ctx.lineTo(10 + Math.cos(rootStartAngle) * innerRadius,
+                                10 + Math.sin(rootStartAngle) * innerRadius);
+                        }
+                        ctx.lineTo(10 + Math.cos(outerStartAngle) * outerRadius,
+                            10 + Math.sin(outerStartAngle) * outerRadius);
+                        ctx.lineTo(10 + Math.cos(outerEndAngle) * outerRadius,
+                            10 + Math.sin(outerEndAngle) * outerRadius);
+                        ctx.lineTo(10 + Math.cos(rootEndAngle) * innerRadius,
+                            10 + Math.sin(rootEndAngle) * innerRadius);
                     }
+                    ctx.closePath();
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.arc(10, 10, 2.6, 0, Math.PI * 2);
+                    ctx.stroke();
                 } else if (button.kind === "settings") {
                     ctx.beginPath();
                     ctx.moveTo(3.5, 6);

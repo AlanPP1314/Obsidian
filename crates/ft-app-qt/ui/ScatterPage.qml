@@ -124,9 +124,8 @@ Item {
         return null;
     }
 
-    // 采样只取决于当前视口与像素列（每个 CPU 像素列最多保留 min/max 两个点；
-    // 点稀疏时逐点）。不随“显示异常值/标记”变化，避免切换后画面凭空多出或
-    // 移走数据点：切换只改变已采样点的显隐与颜色。
+    // 采样只取决于当前视口、像素列和当前有效数据（隐藏异常值时不参与采样）。
+    // 每个 CPU 像素列最多保留 min/max 两个点；点稀疏时逐点。
     function collectSamples(r, item, baseIndex) {
         var points = item.y || [];
         var xpoints = item.x || [];
@@ -141,6 +140,10 @@ Item {
         var dense = count > Math.max(1200, Math.floor(r.w * 3));
         if (!dense) {
             for (var k = 0; k < count; ++k) {
+                var isOutlier = outliers[k] === true;
+                if (isOutlier && !page.showOutliers) {
+                    continue;
+                }
                 var x = xpoints[k];
                 var y = points[k];
                 if (!isFinite(x) || !isFinite(y)) {
@@ -156,7 +159,7 @@ Item {
                     py: py,
                     index: baseIndex + k,
                     x: x,
-                    outlier: outliers[k] === true
+                    outlier: isOutlier
                 });
             }
             return samples;
@@ -174,6 +177,10 @@ Item {
             maxY[c] = -Infinity;
         }
         for (var j = 0; j < count; ++j) {
+            var outlier = outliers[j] === true;
+            if (outlier && !page.showOutliers) {
+                continue;
+            }
             var xj = xpoints[j];
             var yj = points[j];
             if (!isFinite(xj) || !isFinite(yj)) {
@@ -191,7 +198,7 @@ Item {
                 py: pyj,
                 index: baseIndex + j,
                 x: xj,
-                outlier: outliers[j] === true
+                outlier: outlier
             };
             if (pyj < minY[col]) {
                 minY[col] = pyj;
@@ -290,12 +297,77 @@ Item {
         return -1;
     }
 
-    function resetView() {
+    function padRange(min, max) {
+        if (Math.abs(max - min) < 1e-12) {
+            var delta = Math.abs(min) > 1 ? Math.abs(min) * 0.05 : 1;
+            return { min: min - delta, max: max + delta };
+        }
+        var margin = (max - min) * 0.06;
+        return { min: min - margin, max: max + margin };
+    }
+
+    // 隐藏异常值后按剩余有效数据与规格线重新计算视图范围，避免已隐藏的
+    // 异常值继续把坐标轴撑旧。
+    function viewBounds() {
         var data = page.series || {};
-        viewXMin = data.xmin === undefined ? 0 : data.xmin;
-        viewXMax = data.xmax === undefined ? 1 : data.xmax;
-        viewYMin = data.ymin === undefined ? 0 : data.ymin;
-        viewYMax = data.ymax === undefined ? 1 : data.ymax;
+        var fallback = {
+            xmin: data.xmin === undefined ? 0 : data.xmin,
+            xmax: data.xmax === undefined ? 1 : data.xmax,
+            ymin: data.ymin === undefined ? 0 : data.ymin,
+            ymax: data.ymax === undefined ? 1 : data.ymax
+        };
+        if (page.showOutliers) {
+            return fallback;
+        }
+        var xmin = Infinity;
+        var xmax = -Infinity;
+        var ymin = Infinity;
+        var ymax = -Infinity;
+        var list = page.seriesList();
+        for (var i = 0; i < list.length; ++i) {
+            var xs = list[i].x || [];
+            var ys = list[i].y || [];
+            var outs = list[i].outlier || [];
+            var count = Math.min(xs.length, ys.length);
+            for (var k = 0; k < count; ++k) {
+                if (outs[k] === true) {
+                    continue;
+                }
+                var x = xs[k];
+                var y = ys[k];
+                if (!isFinite(x) || !isFinite(y)) {
+                    continue;
+                }
+                xmin = Math.min(xmin, x);
+                xmax = Math.max(xmax, x);
+                ymin = Math.min(ymin, y);
+                ymax = Math.max(ymax, y);
+            }
+        }
+        if (!isFinite(xmin) || !isFinite(xmax) || !isFinite(ymin) || !isFinite(ymax)) {
+            return fallback;
+        }
+        if (page.showLimits) {
+            if (typeof data.lower === "number" && isFinite(data.lower)) {
+                ymin = Math.min(ymin, data.lower);
+                ymax = Math.max(ymax, data.lower);
+            }
+            if (typeof data.upper === "number" && isFinite(data.upper)) {
+                ymin = Math.min(ymin, data.upper);
+                ymax = Math.max(ymax, data.upper);
+            }
+        }
+        var xr = page.padRange(xmin, xmax);
+        var yr = page.padRange(ymin, ymax);
+        return { xmin: xr.min, xmax: xr.max, ymin: yr.min, ymax: yr.max };
+    }
+
+    function resetView() {
+        var bounds = page.viewBounds();
+        viewXMin = bounds.xmin;
+        viewXMax = bounds.xmax;
+        viewYMin = bounds.ymin;
+        viewYMax = bounds.ymax;
         syncViewport();
         canvas.requestPaint();
     }
@@ -608,7 +680,12 @@ Item {
     onToolChanged: canvas.requestPaint()
     onShowOutliersChanged: {
         page.hoverIndex = -1;
-        canvas.requestPaint();
+        page.hoverX = 0;
+        page.hoverY = 0;
+        page.pendingMark = false;
+        page.banding = false;
+        markTimer.stop();
+        resetView();
     }
     onShowLegendChanged: canvas.requestPaint()
     onWidthChanged: canvas.requestPaint()

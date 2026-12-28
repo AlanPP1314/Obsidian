@@ -1986,13 +1986,7 @@ impl qobject::Backend {
         if *self.as_ref().update_busy() {
             return;
         }
-        let source = self
-            .as_mut()
-            .rust_mut()
-            .get_mut()
-            .settings
-            .effective_update_source()
-            .to_string();
+        let source = settings::DEFAULT_UPDATE_SOURCE.to_string();
         let current = env!("CARGO_PKG_VERSION").to_string();
         let qt_thread = self.qt_thread();
         {

@@ -18,7 +18,6 @@ pub const DEFAULT_LANGUAGE: &str = "zh-CN";
 pub struct AppSettings {
     pub theme: String,
     pub language: String,
-    pub update_source: String,
     pub auto_check_updates: bool,
 }
 
@@ -27,7 +26,6 @@ impl Default for AppSettings {
         Self {
             theme: DEFAULT_THEME.to_string(),
             language: DEFAULT_LANGUAGE.to_string(),
-            update_source: DEFAULT_UPDATE_SOURCE.to_string(),
             auto_check_updates: true,
         }
     }
@@ -48,18 +46,7 @@ impl AppSettings {
             DEFAULT_LANGUAGE
         }
         .to_string();
-        self.update_source = self.update_source.trim().to_string();
         self
-    }
-
-    /// Empty update source falls back to the official GitHub release feed.
-    pub fn effective_update_source(&self) -> &str {
-        let trimmed = self.update_source.trim();
-        if trimmed.is_empty() {
-            DEFAULT_UPDATE_SOURCE
-        } else {
-            trimmed
-        }
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
@@ -152,35 +139,34 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_valid_and_use_official_source() {
+    fn defaults_are_valid() {
         let settings = AppSettings::default();
         assert_eq!(settings.theme, "light");
         assert_eq!(settings.language, "zh-CN");
         assert!(settings.auto_check_updates);
-        assert_eq!(settings.effective_update_source(), DEFAULT_UPDATE_SOURCE);
         let parsed = AppSettings::from_json(&settings.to_json()).unwrap();
         assert_eq!(parsed, settings);
     }
 
     #[test]
-    fn normalized_clamps_unknown_values_and_trims_source() {
+    fn normalized_clamps_unknown_values() {
         let settings = AppSettings::from_json(
-            r#"{"theme":"neon","language":"fr-FR","updateSource":"  https://example.com/latest.json  ","autoCheckUpdates":false}"#,
+            r#"{"theme":"neon","language":"fr-FR","autoCheckUpdates":false}"#,
         )
         .unwrap();
         assert_eq!(settings.theme, "light");
         assert_eq!(settings.language, "zh-CN");
-        assert_eq!(settings.update_source, "https://example.com/latest.json");
         assert!(!settings.auto_check_updates);
     }
 
     #[test]
-    fn empty_update_source_falls_back_to_default() {
-        let settings = AppSettings {
-            update_source: "   ".to_string(),
-            ..AppSettings::default()
-        };
-        assert_eq!(settings.effective_update_source(), DEFAULT_UPDATE_SOURCE);
+    fn legacy_update_source_is_ignored() {
+        let settings = AppSettings::from_json(
+            r#"{"theme":"dark","updateSource":"https://example.com/latest.json"}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.theme, "dark");
+        assert!(!settings.to_json().contains("updateSource"));
     }
 
     #[test]
@@ -189,7 +175,6 @@ mod tests {
         let settings = AppSettings {
             theme: "dark".to_string(),
             language: "en-US".to_string(),
-            update_source: "https://mirror.example.com/obsidian.json".to_string(),
             auto_check_updates: false,
         };
         settings.save_to(&path).unwrap();
