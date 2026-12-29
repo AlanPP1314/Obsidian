@@ -836,53 +836,73 @@ mod tests {
             writer.write_all(b"dll").unwrap();
             writer.finish().unwrap();
         }
-        let zip_for_server = zip_bytes.clone();
-        let manifest = format!(
+        let zip_for_server = Arc::new(zip_bytes);
+        let manifest = Arc::new(format!(
             r#"{{"version":"9.9.9","downloadUrl":"{base}/redirect","pageUrl":"{base}/release","notes":"local test"}}"#
-        );
-        let server_base = base.clone();
+        ));
+        let server_base = Arc::new(base.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = stop.clone();
         let server = std::thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                        let mut request = [0u8; 2048];
-                        let read = stream.read(&mut request).unwrap_or(0);
-                        let line = String::from_utf8_lossy(&request[..read]);
-                        let path = line
-                            .lines()
-                            .next()
-                            .and_then(|first| first.split_whitespace().nth(1))
-                            .unwrap_or("/")
-                            .to_string();
-                        if path == "/real.zip" {
-                            let mut response = format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                zip_for_server.len()
-                            )
-                            .into_bytes();
-                            response.extend_from_slice(&zip_for_server);
+                        let zip_for_server = Arc::clone(&zip_for_server);
+                        let manifest = Arc::clone(&manifest);
+                        let server_base = Arc::clone(&server_base);
+                        std::thread::spawn(move || {
+                            let _ =
+                                stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                            // 读取完整请求头，避免客户端分包发送时提前关闭让 curl 收到 RST。
+                            let mut request = Vec::new();
+                            let mut buffer = [0u8; 1024];
+                            loop {
+                                match stream.read(&mut buffer) {
+                                    Ok(0) => break,
+                                    Ok(read) => {
+                                        request.extend_from_slice(&buffer[..read]);
+                                        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            let line = String::from_utf8_lossy(&request);
+                            let path = line
+                                .lines()
+                                .next()
+                                .and_then(|first| first.split_whitespace().nth(1))
+                                .unwrap_or("/")
+                                .to_string();
+                            let response: Vec<u8> = if path == "/real.zip" {
+                                let mut response = format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    zip_for_server.len()
+                                )
+                                .into_bytes();
+                                response.extend_from_slice(&zip_for_server);
+                                response
+                            } else if path == "/latest.json" {
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                    manifest.len(),
+                                    manifest
+                                )
+                                .into_bytes()
+                            } else if path == "/redirect" {
+                                format!(
+                                    "HTTP/1.1 302 Found\r\nLocation: {server_base}/real.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                )
+                                .into_bytes()
+                            } else {
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                    .to_vec()
+                            };
                             let _ = stream.write_all(&response);
                             let _ = stream.flush();
-                            continue;
-                        }
-                        let response = if path == "/latest.json" {
-                            format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                                manifest.len(),
-                                manifest
-                            )
-                        } else if path == "/redirect" {
-                            format!(
-                                "HTTP/1.1 302 Found\r\nLocation: {server_base}/real.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                            )
-                        } else {
-                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
-                        };
-                        let _ = stream.write_all(response.as_bytes());
-                        let _ = stream.flush();
+                            let _ = stream.shutdown(std::net::Shutdown::Write);
+                        });
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(std::time::Duration::from_millis(5));
