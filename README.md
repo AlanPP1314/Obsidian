@@ -25,7 +25,7 @@ Obsidian 是一个面向 FT（Final Test）报告分析的 Windows 桌面应用�
 ```powershell
 .\scripts\build.ps1 build --workspace
 .\scripts\build.ps1 run -p ft-app-qt
-.\scripts\package.ps1 -Version 1.1.0
+.\scripts\package.ps1 -Version 1.1.1
 ```
 
 打包产物为 `dist\Obsidian-<版本>-windows-x64.zip` 和对应 `.sha256`。版本号统一在根目录 `Cargo.toml` 中维护；推送 `vMAJOR.MINOR.PATCH` 标签会触发 GitHub Actions 自动测试、构建并发布 Release。

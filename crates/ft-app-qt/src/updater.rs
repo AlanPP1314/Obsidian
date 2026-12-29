@@ -481,6 +481,17 @@ mod http {
         "curl.exe"
     }
 
+    // 后台调用 curl 时不创建控制台窗口，避免检查更新时闪烁黑色 CMD 窗口。
+    fn hidden_command(program: &str) -> Command {
+        let mut command = Command::new(program);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        command
+    }
+
     fn stderr_tail(text: &str) -> String {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -490,7 +501,7 @@ mod http {
     }
 
     pub fn get_text(url: &str) -> Result<String, HttpError> {
-        let output = Command::new(curl_program())
+        let output = hidden_command(curl_program())
             .args([
                 "-sS",
                 "--location",
@@ -554,7 +565,7 @@ mod http {
         on_progress: &mut dyn FnMut(f64),
     ) -> Result<u64, HttpError> {
         let dest_text = dest.to_string_lossy().into_owned();
-        let mut child = Command::new(curl_program())
+        let mut child = hidden_command(curl_program())
             .args([
                 "-S",
                 "--location",
